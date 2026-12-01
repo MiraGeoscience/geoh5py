@@ -153,6 +153,9 @@ def test_label_form():
     with pytest.raises(ValueError, match=msg):
         _ = LabelForm(label="name", value=1)
 
+    with pytest.raises(ValidationError, match="Input should be"):
+        _ = LabelForm(label="name", icon="bad")
+
 
 def test_string_form():
     form = StringForm(label="name", value="test")
@@ -272,6 +275,26 @@ def test_file_form(tmp_path):
             file_type=["wrong_ext"],
         )
 
+    # Blank form
+    file_form = FileForm(
+        label="file",
+        value="",
+        file_description=["something"],
+        file_type=["ext"],
+    )
+
+    assert file_form.value is None
+
+    # Case insensitive extension
+    file_form = FileForm(
+        label="file",
+        value=filepath,
+        file_description=["something"],
+        file_type=["EXT"],
+    )
+
+    assert file_form.value == tmp_path / "my_file.ext"
+
 
 def test_multi_file_form(tmp_path):
     with Workspace.create(tmp_path / "test.geoh5") as geoh5:
@@ -283,7 +306,7 @@ def test_multi_file_form(tmp_path):
             value=[str(p) for p in paths],
             file_description=["something"],
             file_type=["ext"],
-            file_multi=None,
+            file_multi=True,
         )
 
         multi_file_form = setup_from_uijson(geoh5, multi_file_form)
@@ -324,6 +347,25 @@ def test_multi_file_form(tmp_path):
             file_type=["wrong_ext"],
             file_multi=True,
         )
+
+    # Test blank form
+    form = MultiFileForm(
+        label="Files",
+        value="",
+        file_description=["something"],
+        file_type=["ext"],
+        file_multi=True,
+    )
+
+    assert form.value == [None]
+
+    form = MultiFileForm(
+        label="Files",
+        value=[str(p) for p in paths],
+        file_description=["something"],
+        file_type=["EXT"],
+        file_multi=True,
+    )
 
 
 def test_directory_form(tmp_path):
