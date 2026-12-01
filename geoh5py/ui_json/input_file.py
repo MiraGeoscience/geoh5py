@@ -24,7 +24,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from geoh5py.ui_json import UIJson
+from geoh5py.ui_json.ui_json import UIJson
 
 
 DEFAULT_UI_JSON_NAME = "quick_run.ui.json"
