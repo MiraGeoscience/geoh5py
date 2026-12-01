@@ -511,6 +511,16 @@ class H5Reader:
             type_attributes["value_map"] = type_handle["Value map"][:].astype(
                 ReferenceValueMap.MAP_DTYPE
             )
+
+            if "PatternMap" in type_handle:
+                type_attributes["patterns"] = {
+                    "pattern_map": dict(type_handle["PatternMap"][:].tolist()),
+                    "pattern_names": type_handle["PatternNames"][:]
+                    .astype(str)
+                    .tolist(),
+                    "patterns": type_handle["Patterns"][:].tolist(),
+                }
+
         return type_attributes
 
     @classmethod
