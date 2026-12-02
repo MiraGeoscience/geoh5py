@@ -449,6 +449,13 @@ def test_add_pattern(tmp_path):
 
         # Test changing pattern name for one of them
         new_image = Image.fromarray((checker / 2).astype("uint8"), "L")
+
+        # Test no overwrite
+        with pytest.raises(
+            ValueError, match="A different pattern already exists with the name"
+        ):
+            data.entity_type.set_pattern(vmap[0][0], "checker", new_image)
+
         data.entity_type.set_pattern(vmap[0][0], "checker_3", new_image)
 
         assert len(data.entity_type.value_map.patterns) == 2

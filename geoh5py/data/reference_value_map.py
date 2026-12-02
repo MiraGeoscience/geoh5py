@@ -191,14 +191,26 @@ class ReferenceValueMap:
         """
         index = self.get_valid_map_index(index)
 
-        buffer = BytesIO()
-        pattern.save(buffer, format="PNG")
-        png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
-
         # Deal with the case where a new pattern is being added
         if name not in self.pattern_names:
             self._pattern_names.append(name)
+
+            buffer = BytesIO()
+            pattern.save(buffer, format="PNG")
+            png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+
             self._patterns.append(png_bytes)
+        else:
+            # Raise an error if the pattern differs from the existing pattern with the same name
+            existing_pattern_index = self.pattern_names.index(name)
+            try:
+                np.testing.assert_almost_equal(
+                    np.array(pattern), self.patterns[existing_pattern_index]
+                )
+            except AssertionError as error:
+                raise ValueError(
+                    f"A different pattern already exists with the name '{name}'."
+                ) from error
 
         self.pattern_map[index] = self.pattern_names.index(name)
 
