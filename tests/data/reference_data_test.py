@@ -458,3 +458,8 @@ def test_add_pattern(tmp_path):
             np.asarray(data.entity_type.get_pattern(vmap[0][0])),
             (checker / 2).astype("uint8"),
         )
+
+        # Test remove pattern
+        data.entity_type.remove_pattern(vmap[0][0])
+
+        assert len(data.entity_type.value_map.patterns) == 1

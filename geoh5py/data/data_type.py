@@ -576,6 +576,7 @@ class ReferenceDataType(DataType):
     Controls all the attributes of reference data.
 
     :param value_map: Reference value to map index with description.
+    :param patterns: Dictionary of pattern information for the value map.
     """
 
     def __init__(
@@ -694,6 +695,17 @@ class ReferencedValueMapType(ReferenceDataType):
         :return: The index of the added pattern.
         """
         self.value_map.set_pattern(index, name, pattern)
+
+        if self.on_file:
+            self.workspace.update_attribute(self, "value_map")
+
+    def remove_pattern(self, index: int):
+        """
+        Remove a pattern from the value map.
+
+        :param index: The index of the value map to remove the pattern from.
+        """
+        self.value_map.remove_pattern(index)
 
         if self.on_file:
             self.workspace.update_attribute(self, "value_map")

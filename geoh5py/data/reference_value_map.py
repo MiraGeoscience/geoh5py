@@ -203,6 +203,28 @@ class ReferenceValueMap:
         self.pattern_map[index] = self.pattern_names.index(name)
 
         # Clean up lists for unused patterns
+        self._clean_patterns()
+
+    def remove_pattern(self, index: int | str):
+        """
+        Remove a pattern from the value map.
+
+        :param index: The index of the value map to remove the pattern from.
+        """
+        index = self.get_valid_map_index(index)
+
+        if index not in self.pattern_map:
+            raise ValueError("No pattern assigned for the requested index.")
+
+        del self.pattern_map[index]
+
+        # Clean up lists for unused patterns
+        self._clean_patterns()
+
+    def _clean_patterns(self):
+        """
+        Clean up the pattern lists for unused patterns.
+        """
         new_list_names = [self._pattern_names[v] for v in self.pattern_map.values()]
         self._patterns = [self._patterns[v] for v in self.pattern_map.values()]
         self._pattern_map = {
