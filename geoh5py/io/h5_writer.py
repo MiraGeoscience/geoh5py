@@ -560,11 +560,17 @@ class H5Writer:
                         value_map.pattern_names, h5py.special_dtype(vlen=str)
                     ),
                 )
+
+                patterns = np.empty(
+                    len(value_map.pattern_names),
+                    dtype=h5py.special_dtype(vlen=np.uint8),
+                )
+                for ii, pattern in enumerate(value_map.patterns):
+                    patterns[ii] = pattern
+
                 entity_type_handle.create_dataset(
                     "Patterns",
-                    data=np.asarray(
-                        value_map.patterns, dtype=h5py.special_dtype(vlen=np.uint8)
-                    ),
+                    data=patterns,
                 )
 
     @staticmethod

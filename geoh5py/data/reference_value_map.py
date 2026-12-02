@@ -25,6 +25,7 @@ from io import BytesIO
 import numpy as np
 from h5py import special_dtype
 from PIL import Image
+from pydantic import validate_call
 
 from geoh5py.shared.utils import find_unique_name
 
@@ -145,26 +146,40 @@ class ReferenceValueMap:
         indices = np.searchsorted(mapper["Key"], values)
         return mapper["Value"][indices]
 
+    @validate_call
+    def get_valid_map_index(self, index: int | str) -> int:
+        """
+        Get the valid index for a given value map index or name.
+
+        :param index: The index of the value map.
+
+        :return: The valid index.
+        """
+        if index not in self.map["Value"] and index not in self.map["Key"]:
+            raise ValueError("Value map index or name not found.")
+
+        if isinstance(index, str):
+            map_key = int(np.where(self.map["Value"] == index)[0][0])
+            return self.map["Key"][map_key]
+
+        return index
+
     def get_pattern(self, index: int | str) -> Image.Image:
         """
-        Get the pattern name for a given index.
+        Get the pattern Image for a given value map index or name.
 
         :param index: The index of the pattern.
 
         :return: The pattern image.
         """
-        if isinstance(index, str):
-            try:
-                index = self.pattern_names.index(index)
-            except ValueError as error:
-                raise ValueError("Pattern name not found in pattern names.") from error
+        index = self.get_valid_map_index(index)
 
-        if index > len(self.patterns) or index < 0:
-            raise ValueError("Index out of range.")
+        if index not in self.pattern_map:
+            raise ValueError("No pattern assigned for the requested index.")
 
-        return Image.open(BytesIO(self.patterns[index]))
+        return Image.open(BytesIO(self.patterns[self.pattern_map[index]]))
 
-    def set_pattern(self, index: int, name: str, pattern: Image.Image):
+    def set_pattern(self, index: int | str, name: str, pattern: Image.Image):
         """
         Set a pattern to the value map.
 
@@ -174,25 +189,27 @@ class ReferenceValueMap:
 
         :return: The index of the added pattern.
         """
-        if name in self.pattern_names:
-            raise ValueError("Pattern name already exists.")
-
-        if index > len(self.map):
-            raise ValueError("Index out of range.")
+        index = self.get_valid_map_index(index)
 
         buffer = BytesIO()
-        pattern.save(BytesIO(), format="PNG")
-        png_bytes = buffer.getvalue()
+        pattern.save(buffer, format="PNG")
+        png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
 
-        pattern_index = self.pattern_map.get(index, None)
-        if pattern_index is None:
+        # Deal with the case where a new pattern is being added
+        if name not in self.pattern_names:
             self._pattern_names.append(name)
-            self._patterns = np.append(self._patterns, [png_bytes])
-        else:
-            self._pattern_names[pattern_index] = name
-            self._patterns[pattern_index] = png_bytes
+            self._patterns.append(png_bytes)
 
-        self.pattern_map[index] = len(self.pattern_names) - 1
+        self.pattern_map[index] = self.pattern_names.index(name)
+
+        # Clean up lists for unused patterns
+        new_list_names = [self._pattern_names[v] for v in self.pattern_map.values()]
+        self._patterns = [self._patterns[v] for v in self.pattern_map.values()]
+        self._pattern_map = {
+            k: new_list_names.index(self._pattern_names[v])
+            for k, v in self.pattern_map.items()
+        }
+        self._pattern_names = new_list_names
 
     @property
     def pattern_map(self) -> dict[int, int]:
@@ -209,7 +226,7 @@ class ReferenceValueMap:
         return self._pattern_names
 
     @property
-    def patterns(self) -> np.typing.NDArray[np.bytes_]:
+    def patterns(self) -> list[bytes]:
         """
         Return an array of patterns.
         """
