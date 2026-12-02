@@ -547,24 +547,24 @@ class H5Writer:
                     del entity_type_handle["PatternNames"]
                     del entity_type_handle["Patterns"]
 
-                H5Writer.create_dataset(
-                    entity_type_handle,
-                    np.asarray(
-                        value_map.pattern_map, dtype=entity_type.value_map.PATTERN_DTYPE
-                    ),
+                entity_type_handle.create_dataset(
                     "PatternMap",
-                )
-                H5Writer.create_dataset(
-                    entity_type_handle,
-                    np.asarray(
-                        value_map.pattern_names, dtype=h5py.special_dtype(vlen=str)
+                    data=np.asarray(
+                        list(value_map.pattern_map.items()),
+                        dtype=entity_type.value_map.PATTERN_DTYPE,
                     ),
-                    "PatternNames",
                 )
-                H5Writer.create_dataset(
-                    entity_type_handle,
-                    np.asarray(value_map.patterns, dtype=h5py.special_dtype(vlen=str)),
+                entity_type_handle.create_dataset(
+                    "PatternNames",
+                    data=np.asarray(
+                        value_map.pattern_names, h5py.special_dtype(vlen=str)
+                    ),
+                )
+                entity_type_handle.create_dataset(
                     "Patterns",
+                    data=np.asarray(
+                        value_map.patterns, dtype=h5py.special_dtype(vlen=np.uint8)
+                    ),
                 )
 
     @staticmethod
