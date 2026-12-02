@@ -421,7 +421,7 @@ def test_add_pattern(tmp_path):
         )
         data = block_model.add_data(
             {
-                "DataValues": {
+                "BlockValues": {
                     "type": "referenced",
                     "values": data.values,
                     "value_map": value_map,
@@ -443,7 +443,7 @@ def test_add_pattern(tmp_path):
             vmap[0][1]
         )
 
-        data.entity_type.set_pattern(vmap[1][0], "checker_2", image)
+        data.entity_type.set_pattern(vmap[1][0], "checker_é", image)
 
         assert len(data.entity_type.value_map.patterns) == 2
 
@@ -470,3 +470,16 @@ def test_add_pattern(tmp_path):
         data.entity_type.remove_pattern(vmap[0][0])
 
         assert len(data.entity_type.value_map.patterns) == 1
+
+        # Test same pattern for different index
+        data.entity_type.set_pattern(vmap[2][0], "checker_é", image)
+        assert len(data.entity_type.value_map.patterns) == 1
+        assert (
+            len(np.unique(list(data.entity_type.value_map.pattern_map.values()))) == 1
+        )
+
+    # Test decoding of name
+    with Workspace(tmp_path / f"{__name__}.geoh5") as new_workspace:
+        data = new_workspace.get_entity("BlockValues")[0]
+        value_map = data.entity_type.value_map
+        assert value_map.pattern_names[value_map.pattern_map[vmap[1][0]]] == "checker_é"

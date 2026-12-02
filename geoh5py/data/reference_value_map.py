@@ -191,21 +191,21 @@ class ReferenceValueMap:
         """
         index = self.get_valid_map_index(index)
 
+        # Convert the pattern image to bytes
+        buffer = BytesIO()
+        pattern.save(buffer, format="PNG")
+        png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+
         # Deal with the case where a new pattern is being added
         if name not in self.pattern_names:
             self._pattern_names.append(name)
-
-            buffer = BytesIO()
-            pattern.save(buffer, format="PNG")
-            png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
-
             self._patterns.append(png_bytes)
         else:
             # Raise an error if the pattern differs from the existing pattern with the same name
             existing_pattern_index = self.pattern_names.index(name)
             try:
                 np.testing.assert_almost_equal(
-                    np.array(pattern), self.patterns[existing_pattern_index]
+                    png_bytes, self.patterns[existing_pattern_index]
                 )
             except AssertionError as error:
                 raise ValueError(
@@ -237,13 +237,11 @@ class ReferenceValueMap:
         """
         Clean up the pattern lists for unused patterns.
         """
-        new_list_names = [self._pattern_names[v] for v in self.pattern_map.values()]
-        self._patterns = [self._patterns[v] for v in self.pattern_map.values()]
-        self._pattern_map = {
-            k: new_list_names.index(self._pattern_names[v])
-            for k, v in self.pattern_map.items()
-        }
-        self._pattern_names = new_list_names
+        used_indices = list(dict.fromkeys(self.pattern_map.values()))
+        index_map = {old: new for new, old in enumerate(used_indices)}
+        self._pattern_names = [self._pattern_names[v] for v in used_indices]
+        self._patterns = [self._patterns[v] for v in used_indices]
+        self._pattern_map = {k: index_map[v] for k, v in self.pattern_map.items()}
 
     @property
     def pattern_map(self) -> dict[int, int]:

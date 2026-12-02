@@ -515,9 +515,9 @@ class H5Reader:
             if "PatternMap" in type_handle:
                 type_attributes["patterns"] = {
                     "pattern_map": dict(type_handle["PatternMap"][:].tolist()),
-                    "pattern_names": type_handle["PatternNames"][:]
-                    .astype(str)
-                    .tolist(),
+                    "pattern_names": np.strings.decode(
+                        type_handle["PatternNames"][:].astype(bytes), encoding="utf-8"
+                    ),
                     "patterns": type_handle["Patterns"][:].tolist(),
                 }
 
