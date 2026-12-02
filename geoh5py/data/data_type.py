@@ -684,7 +684,7 @@ class ReferencedValueMapType(ReferenceDataType):
         """
         return self.value_map.get_pattern(index)
 
-    def set_pattern(self, index: int, name: str, pattern: Image.Image) -> int:
+    def set_pattern(self, index: int, name: str, pattern: Image.Image):
         """
         Set a pattern to the value map.
 
