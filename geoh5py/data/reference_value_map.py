@@ -25,7 +25,7 @@ from io import BytesIO
 import numpy as np
 from h5py import special_dtype
 from PIL import Image
-from pydantic import validate_call
+from pydantic import ConfigDict, validate_call
 
 from geoh5py.shared.utils import find_unique_name
 
@@ -184,7 +184,7 @@ class ReferenceValueMap:
 
         return Image.open(BytesIO(self.patterns[self.pattern_map[index]]))
 
-    @validate_call
+    @validate_call(config=ConfigDict(arbitrary_types_allowed=True))
     def set_pattern(self, identifier: int | str, name: str, pattern: Image.Image):
         """
         Set a pattern to the value map.
