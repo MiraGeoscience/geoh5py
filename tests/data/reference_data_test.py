@@ -483,3 +483,8 @@ def test_add_pattern(tmp_path):
         data = new_workspace.get_entity("BlockValues")[0]
         value_map = data.entity_type.value_map
         assert value_map.pattern_names[value_map.pattern_map[vmap[1][0]]] == "checker_é"
+
+
+def test_read():
+    with Workspace(r"C:\Users\dominiquef\Downloads\texture.geoh5") as new_workspace:
+        new_workspace.get_entity("BlockValues")[0]

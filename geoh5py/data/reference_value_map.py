@@ -61,9 +61,9 @@ class ReferenceValueMap:
     ):
         self._main = bool(main)
         self._map: np.ndarray = self.validate_value_map(value_map, self._main)
-        self._pattern_map: dict[int, int] = pattern_map or {}
-        self._pattern_names: list[str] = pattern_names or []
-        self._patterns: list[bytes] = patterns or []
+        self._pattern_map: dict[int, int] = {} if pattern_map is None else pattern_map
+        self._pattern_names: list[str] = [] if pattern_names is None else pattern_names
+        self._patterns: list[bytes] = [] if patterns is None else patterns
         self.name = name
 
     def __getitem__(self, item: int) -> str:
