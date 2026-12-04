@@ -541,11 +541,14 @@ class H5Writer:
                 entity_type_handle[name].attrs.create(
                     "Allow delete", True, dtype="int8"
                 )
-            elif len(value_map.patterns) > 0:
+            else:
                 if "PatternMap" in entity_type_handle:
                     del entity_type_handle["PatternMap"]
                     del entity_type_handle["PatternNames"]
                     del entity_type_handle["Patterns"]
+
+                if not value_map.patterns:
+                    return
 
                 entity_type_handle.create_dataset(
                     "PatternMap",
