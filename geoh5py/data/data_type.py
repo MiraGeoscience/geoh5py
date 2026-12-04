@@ -576,7 +576,8 @@ class ReferenceDataType(DataType):
     Controls all the attributes of reference data.
 
     :param value_map: Reference value to map index with description.
-    :param patterns: Dictionary of pattern information for the value map.
+    :param kwargs: Additional attributes modifier such as pattern
+        information for the value map.
     """
 
     def __init__(
@@ -585,11 +586,10 @@ class ReferenceDataType(DataType):
         value_map: dict[int, str] | np.ndarray | tuple | ReferenceValueMap = (
             (0, "Unknown"),
         ),
-        patterns: dict | None = None,
         **kwargs,
     ):
         super().__init__(workspace, **kwargs)
-        self.value_map = self.validate_value_map(value_map, **patterns or {})
+        self.value_map = self.validate_value_map(value_map, **kwargs)
 
     @staticmethod
     @abstractmethod
@@ -601,13 +601,17 @@ class ReferenceDataType(DataType):
     def validate_value_map(
         self,
         value_map: dict[int, str] | np.ndarray | tuple | ReferenceValueMap,
-        **patterns,
+        **kwargs,
     ) -> ReferenceValueMap:
         """
         Validate the attribute of ReferencedDataType
+
+        :param value_map: Reference value to map index with description.
+        :param kwargs: Additional attributes modifier such as
+            pattern information for the value map.
         """
         if isinstance(value_map, dict | np.ndarray | tuple):
-            value_map = ReferenceValueMap(value_map, main=True, **patterns)
+            value_map = ReferenceValueMap(value_map, main=True, **kwargs)
 
         if not isinstance(value_map, ReferenceValueMap):
             raise TypeError(
@@ -674,15 +678,16 @@ class ReferencedValueMapType(ReferenceDataType):
         if dict(value_map.map)[0] not in ["Unknown", b"Unknown"]:
             raise ValueError("Value for key 0 must be 'Unknown'")
 
-    def get_pattern(self, index: int | str) -> Image.Image:
+    def get_pattern(self, identifier: int | str) -> Image.Image:
         """
-        Get the pattern name for a given index.
+        Get the pattern name for a given identifier.
 
-        :param index: The index of the pattern.
+        :param identifier: The value map identifier to return a pattern for,
+            either as index or name.
 
         :return: The pattern image.
         """
-        return self.value_map.get_pattern(index)
+        return self.value_map.get_pattern(identifier)
 
     def set_pattern(self, index: int, name: str, pattern: Image.Image):
         """

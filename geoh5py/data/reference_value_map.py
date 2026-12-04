@@ -40,6 +40,9 @@ class ReferenceValueMap:
     :param main: Whether this is the main value map for the data.
         If True, it will be used for mapping values to strings.
         If False, it will be stored as an auxiliary value map.
+    :param pattern_map: A mapping of value map indices to pattern indices.
+    :param pattern_names: A list of pattern names.
+    :param patterns: A list of pattern images.
     """
 
     MAP_DTYPE = np.dtype([("Key", "<u4"), ("Value", special_dtype(vlen=str))])
@@ -51,15 +54,16 @@ class ReferenceValueMap:
         *,
         name: str = "Value map",
         main: bool = False,
-        pattern_map: dict | None = None,
+        pattern_map: dict[int, int] | None = None,
         pattern_names: list[str] | None = None,
         patterns: list | None = None,
+        **_,
     ):
         self._main = bool(main)
         self._map: np.ndarray = self.validate_value_map(value_map, self._main)
-        self._pattern_map: dict[int, int] = {} if pattern_map is None else pattern_map
-        self._pattern_names: list[str] = [] if pattern_names is None else pattern_names
-        self._patterns: list[bytes] = [] if patterns is None else patterns
+        self._pattern_map: dict[int, int] = pattern_map or {}
+        self._pattern_names: list[str] = pattern_names or []
+        self._patterns: list[bytes] = patterns or []
         self.name = name
 
     def __getitem__(self, item: int) -> str:
@@ -147,49 +151,50 @@ class ReferenceValueMap:
         return mapper["Value"][indices]
 
     @validate_call
-    def get_valid_map_index(self, index: int | str) -> int:
+    def get_valid_map_index(self, identifier: int | str) -> int:
         """
         Get the valid index for a given value map index or name.
 
-        :param index: The index of the value map.
+        :param identifier: The identifier of the value map, either as an name or index.
 
         :return: The valid index.
         """
-        if index not in self.map["Value"] and index not in self.map["Key"]:
+        if identifier not in self.map["Value"] and identifier not in self.map["Key"]:
             raise ValueError("Value map index or name not found.")
 
-        if isinstance(index, str):
-            map_key = int(np.where(self.map["Value"] == index)[0][0])
+        if isinstance(identifier, str):
+            map_key = int(np.where(self.map["Value"] == identifier)[0][0])
             return self.map["Key"][map_key]
 
-        return index
+        return identifier
 
-    def get_pattern(self, index: int | str) -> Image.Image:
+    @validate_call
+    def get_pattern(self, identifier: int | str) -> Image.Image:
         """
         Get the pattern Image for a given value map index or name.
 
-        :param index: The index of the pattern.
+        :param identifier: The identifier of the pattern.
 
         :return: The pattern image.
         """
-        index = self.get_valid_map_index(index)
+        index = self.get_valid_map_index(identifier)
 
         if index not in self.pattern_map:
             raise ValueError("No pattern assigned for the requested index.")
 
         return Image.open(BytesIO(self.patterns[self.pattern_map[index]]))
 
-    def set_pattern(self, index: int | str, name: str, pattern: Image.Image):
+    @validate_call
+    def set_pattern(self, identifier: int | str, name: str, pattern: Image.Image):
         """
         Set a pattern to the value map.
 
-        :param index: The index of the value map to associate the pattern with.
+        :param identifier: The identifier of the value map to associate the pattern with,
+            either as name or index.
         :param name: The name of the pattern.
         :param pattern: The pattern image.
-
-        :return: The index of the added pattern.
         """
-        index = self.get_valid_map_index(index)
+        index = self.get_valid_map_index(identifier)
 
         # Convert the pattern image to bytes
         buffer = BytesIO()
@@ -217,6 +222,7 @@ class ReferenceValueMap:
         # Clean up lists for unused patterns
         self._clean_patterns()
 
+    @validate_call
     def remove_pattern(self, index: int | str):
         """
         Remove a pattern from the value map.
