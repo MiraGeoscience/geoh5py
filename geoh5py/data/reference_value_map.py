@@ -20,8 +20,12 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+
 import numpy as np
 from h5py import special_dtype
+from PIL import Image
+from pydantic import ConfigDict, validate_call
 
 from geoh5py.shared.utils import find_unique_name
 
@@ -36,18 +40,30 @@ class ReferenceValueMap:
     :param main: Whether this is the main value map for the data.
         If True, it will be used for mapping values to strings.
         If False, it will be stored as an auxiliary value map.
+    :param pattern_map: A mapping of value map indices to pattern indices.
+    :param pattern_names: A list of pattern names.
+    :param patterns: A list of pattern images.
     """
 
     MAP_DTYPE = np.dtype([("Key", "<u4"), ("Value", special_dtype(vlen=str))])
+    PATTERN_DTYPE = np.dtype([("Key", "<u4"), ("PatternIndex", "<i4")])
 
     def __init__(
         self,
         value_map: dict[int, str] | np.ndarray | tuple,
+        *,
         name: str = "Value map",
         main: bool = False,
+        pattern_map: dict[int, int] | None = None,
+        pattern_names: list[str] | None = None,
+        patterns: list | None = None,
+        **_,
     ):
         self._main = bool(main)
         self._map: np.ndarray = self.validate_value_map(value_map, self._main)
+        self._pattern_map: dict[int, int] = {} if pattern_map is None else pattern_map
+        self._pattern_names: list[str] = [] if pattern_names is None else pattern_names
+        self._patterns: list[bytes] = [] if patterns is None else patterns
         self.name = name
 
     def __getitem__(self, item: int) -> str:
@@ -133,6 +149,126 @@ class ReferenceValueMap:
         mapper = np.sort(self.map, order="Key")
         indices = np.searchsorted(mapper["Key"], values)
         return mapper["Value"][indices]
+
+    @validate_call
+    def get_valid_map_index(self, identifier: int | str) -> int:
+        """
+        Get the valid index for a given value map index or name.
+
+        :param identifier: The identifier of the value map, either as an name or index.
+
+        :return: The valid index.
+        """
+        if identifier not in self.map["Value"] and identifier not in self.map["Key"]:
+            raise ValueError("Value map index or name not found.")
+
+        if isinstance(identifier, str):
+            map_key = int(np.where(self.map["Value"] == identifier)[0][0])
+            return self.map["Key"][map_key]
+
+        return identifier
+
+    @validate_call
+    def get_pattern(self, identifier: int | str) -> Image.Image:
+        """
+        Get the pattern Image for a given value map index or name.
+
+        :param identifier: The identifier of the pattern.
+
+        :return: The pattern image.
+        """
+        index = self.get_valid_map_index(identifier)
+
+        if index not in self.pattern_map:
+            raise ValueError("No pattern assigned for the requested index.")
+
+        return Image.open(BytesIO(self.patterns[self.pattern_map[index]]))
+
+    @validate_call(config=ConfigDict(arbitrary_types_allowed=True))
+    def set_pattern(self, identifier: int | str, name: str, pattern: Image.Image):
+        """
+        Set a pattern to the value map.
+
+        :param identifier: The identifier of the value map to associate the pattern with,
+            either as name or index.
+        :param name: The name of the pattern.
+        :param pattern: The pattern image.
+        """
+        index = self.get_valid_map_index(identifier)
+
+        # Convert the pattern image to bytes
+        buffer = BytesIO()
+        pattern.save(buffer, format="PNG")
+        png_bytes = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+
+        # Deal with the case where a new pattern is being added
+        if name not in self.pattern_names:
+            self._pattern_names.append(name)
+            self._patterns.append(png_bytes)
+        else:
+            # Raise an error if the pattern differs from the existing pattern with the same name
+            existing_pattern_index = self.pattern_names.index(name)
+            try:
+                np.testing.assert_almost_equal(
+                    png_bytes, self.patterns[existing_pattern_index]
+                )
+            except AssertionError as error:
+                raise ValueError(
+                    f"A different pattern already exists with the name '{name}'."
+                ) from error
+
+        self.pattern_map[index] = self.pattern_names.index(name)
+
+        # Clean up lists for unused patterns
+        self._clean_patterns()
+
+    @validate_call
+    def remove_pattern(self, index: int | str):
+        """
+        Remove a pattern from the value map.
+
+        :param index: The index of the value map to remove the pattern from.
+        """
+        index = self.get_valid_map_index(index)
+
+        if index not in self.pattern_map:
+            raise ValueError("No pattern assigned for the requested index.")
+
+        del self.pattern_map[index]
+
+        # Clean up lists for unused patterns
+        self._clean_patterns()
+
+    def _clean_patterns(self):
+        """
+        Clean up the pattern lists for unused patterns.
+        """
+        used_indices = list(dict.fromkeys(self.pattern_map.values()))
+        index_map = {old: new for new, old in enumerate(used_indices)}
+        self._pattern_names = [self._pattern_names[v] for v in used_indices]
+        self._patterns = [self._patterns[v] for v in used_indices]
+        self._pattern_map = {k: index_map[v] for k, v in self.pattern_map.items()}
+
+    @property
+    def pattern_map(self) -> dict[int, int]:
+        """
+        Return a dictionary mapping the pattern keys to the values.
+        """
+        return self._pattern_map
+
+    @property
+    def pattern_names(self) -> list[str]:
+        """
+        Return a list of pattern names.
+        """
+        return self._pattern_names
+
+    @property
+    def patterns(self) -> list[bytes]:
+        """
+        Return an array of patterns.
+        """
+        return self._patterns
 
     @staticmethod
     def _dict_map_from_value_array(value_array: np.ndarray) -> dict:

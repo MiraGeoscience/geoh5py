@@ -25,12 +25,13 @@ import string
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from geoh5py.data import GeometricDataConstants, ReferenceValueMap
 from geoh5py.data.data_type import ReferencedValueMapType
 from geoh5py.groups import PropertyGroup
 from geoh5py.io.h5_writer import H5Writer
-from geoh5py.objects import Points
+from geoh5py.objects import BlockModel, Points
 from geoh5py.shared.utils import compare_entities
 from geoh5py.workspace import Workspace
 
@@ -401,3 +402,84 @@ def test_variable_string_length(tmp_path):
 
         values = [val for val in data.value_map.map["Value"] if val != "Unknown"]
         assert len(set(values).difference(set(orig.values()))) == 0
+
+
+def test_add_pattern(tmp_path):
+    xx, yy = np.meshgrid(np.arange(128), np.arange(128))
+    checker = ((xx // 8 % 2) | (yy // 8 % 2)) * 255
+    image = Image.fromarray(checker.astype("uint8"), "L")
+
+    with Workspace.create(tmp_path / f"{__name__}.geoh5") as new_workspace:
+        _, data, value_map = generate_value_map(new_workspace, n_data=8)
+        block_model = BlockModel.create(
+            new_workspace,
+            name="test",
+            u_cell_delimiters=np.array([-10, 0, 10]),
+            v_cell_delimiters=np.array([-10, 0, 10]),
+            z_cell_delimiters=np.array([-30, -20, -10]),
+            origin=np.r_[0, 0, 0],
+        )
+        data = block_model.add_data(
+            {
+                "BlockValues": {
+                    "type": "referenced",
+                    "values": data.values,
+                    "value_map": value_map,
+                }
+            }
+        )
+
+        vmap = list(value_map.items())
+
+        with pytest.raises(
+            ValueError, match="No pattern assigned for the requested index"
+        ):
+            data.entity_type.get_pattern(vmap[1][0])
+
+        data.entity_type.set_pattern(vmap[0][0], "checker", image)
+
+        assert isinstance(data.entity_type.get_pattern(vmap[0][1]), Image.Image)
+        assert data.entity_type.get_pattern(vmap[0][0]) == data.entity_type.get_pattern(
+            vmap[0][1]
+        )
+
+        data.entity_type.set_pattern(vmap[1][0], "checker_é", image)
+
+        assert len(data.entity_type.value_map.patterns) == 2
+
+        # Test changing pattern name for one of them
+        new_image = Image.fromarray((checker / 2).astype("uint8"), "L")
+
+        # Test no overwrite
+        with pytest.raises(
+            ValueError, match="A different pattern already exists with the name"
+        ):
+            data.entity_type.set_pattern(vmap[0][0], "checker", new_image)
+
+        data.entity_type.set_pattern(vmap[0][0], "checker_3", new_image)
+
+        assert len(data.entity_type.value_map.patterns) == 2
+        assert data.entity_type.value_map.pattern_names[0] == "checker_3"
+
+        np.testing.assert_array_almost_equal(
+            np.asarray(data.entity_type.get_pattern(vmap[0][0])),
+            (checker / 2).astype("uint8"),
+        )
+
+        # Test remove pattern
+        data.entity_type.remove_pattern(vmap[0][0])
+
+        assert len(data.entity_type.value_map.patterns) == 1
+
+        # Test same pattern for different index
+        data.entity_type.set_pattern(vmap[2][0], "checker_é", image)
+        assert len(data.entity_type.value_map.patterns) == 1
+        assert (
+            len(np.unique(list(data.entity_type.value_map.pattern_map.values()))) == 1
+        )
+
+    # Test decoding of name
+    with Workspace(tmp_path / f"{__name__}.geoh5") as new_workspace:
+        data = new_workspace.get_entity("BlockValues")[0]
+        value_map = data.entity_type.value_map
+        assert value_map.pattern_names[value_map.pattern_map[vmap[1][0]]] == "checker_é"

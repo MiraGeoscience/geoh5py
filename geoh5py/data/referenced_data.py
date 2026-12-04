@@ -43,6 +43,17 @@ class ReferencedData(IntegerData):
 
         super().__init__(**kwargs)
 
+    def add_data_map(self, name: str, values: np.ndarray | dict, public: bool = True):
+        """
+        Add a data map to the value map.
+
+        :param name: The name of the data map.
+        :param values: The data map to add.
+        :param public: Whether the data map should be public.
+        """
+        data = self.parent.add_data_map(self, name, values, public)
+        return data
+
     def copy(
         self,
         parent=None,
@@ -178,11 +189,18 @@ class ReferencedData(IntegerData):
         return self.value_map.map_values(self.values)
 
     @property
-    def value_map(self) -> ReferenceValueMap | None:
+    def nan_value(self):
         """
-        Pointer to the :obj:`data.data_type.DataType.value_map`
+        Nan-Data-Value
         """
-        return self.entity_type.value_map
+        return 0
+
+    @property
+    def ndv(self) -> int:
+        """
+        No-Data-Value
+        """
+        return 0
 
     def remove_data_map(self, name: str):
         """
@@ -202,27 +220,9 @@ class ReferencedData(IntegerData):
         del data_maps[name]
         self.data_maps = data_maps
 
-    def add_data_map(self, name: str, values: np.ndarray | dict, public: bool = True):
-        """
-        Add a data map to the value map.
-
-        :param name: The name of the data map.
-        :param values: The data map to add.
-        :param public: Whether the data map should be public.
-        """
-        data = self.parent.add_data_map(self, name, values, public)
-        return data
-
     @property
-    def nan_value(self):
+    def value_map(self) -> ReferenceValueMap | None:
         """
-        Nan-Data-Value
+        Pointer to the :obj:`data.data_type.DataType.value_map`
         """
-        return 0
-
-    @property
-    def ndv(self) -> int:
-        """
-        No-Data-Value
-        """
-        return 0
+        return self.entity_type.value_map
