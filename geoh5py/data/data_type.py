@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from uuid import UUID
 
 import numpy as np
+from PIL import Image
 
 from ..shared import DataTypeEnum, utils
 from ..shared.entity_type import EntityType
@@ -575,6 +576,8 @@ class ReferenceDataType(DataType):
     Controls all the attributes of reference data.
 
     :param value_map: Reference value to map index with description.
+    :param kwargs: Additional attributes modifier such as pattern
+        information for the value map.
     """
 
     def __init__(
@@ -586,7 +589,7 @@ class ReferenceDataType(DataType):
         **kwargs,
     ):
         super().__init__(workspace, **kwargs)
-        self.value_map = self.validate_value_map(value_map)
+        self.value_map = self.validate_value_map(value_map, **kwargs)
 
     @staticmethod
     @abstractmethod
@@ -598,12 +601,17 @@ class ReferenceDataType(DataType):
     def validate_value_map(
         self,
         value_map: dict[int, str] | np.ndarray | tuple | ReferenceValueMap,
+        **kwargs,
     ) -> ReferenceValueMap:
         """
         Validate the attribute of ReferencedDataType
+
+        :param value_map: Reference value to map index with description.
+        :param kwargs: Additional attributes modifier such as
+            pattern information for the value map.
         """
         if isinstance(value_map, dict | np.ndarray | tuple):
-            value_map = ReferenceValueMap(value_map, main=True)
+            value_map = ReferenceValueMap(value_map, main=True, **kwargs)
 
         if not isinstance(value_map, ReferenceValueMap):
             raise TypeError(
@@ -669,6 +677,43 @@ class ReferencedValueMapType(ReferenceDataType):
 
         if dict(value_map.map)[0] not in ["Unknown", b"Unknown"]:
             raise ValueError("Value for key 0 must be 'Unknown'")
+
+    def get_pattern(self, identifier: int | str) -> Image.Image:
+        """
+        Get the pattern name for a given identifier.
+
+        :param identifier: The value map identifier to return a pattern for,
+            either as index or name.
+
+        :return: The pattern image.
+        """
+        return self.value_map.get_pattern(identifier)
+
+    def set_pattern(self, index: int, name: str, pattern: Image.Image):
+        """
+        Set a pattern to the value map.
+
+        :param index: The index of the value map to associate the pattern with.
+        :param name: The name of the pattern.
+        :param pattern: The pattern image.
+
+        :return: The index of the added pattern.
+        """
+        self.value_map.set_pattern(index, name, pattern)
+
+        if self.on_file:
+            self.workspace.update_attribute(self, "value_map")
+
+    def remove_pattern(self, index: int):
+        """
+        Remove a pattern from the value map.
+
+        :param index: The index of the value map to remove the pattern from.
+        """
+        self.value_map.remove_pattern(index)
+
+        if self.on_file:
+            self.workspace.update_attribute(self, "value_map")
 
 
 class ReferencedBooleanType(ReferenceDataType):

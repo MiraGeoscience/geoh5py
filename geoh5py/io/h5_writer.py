@@ -541,6 +541,40 @@ class H5Writer:
                 entity_type_handle[name].attrs.create(
                     "Allow delete", True, dtype="int8"
                 )
+            else:
+                if "PatternMap" in entity_type_handle:
+                    del entity_type_handle["PatternMap"]
+                    del entity_type_handle["PatternNames"]
+                    del entity_type_handle["Patterns"]
+
+                if not value_map.patterns:
+                    return
+
+                entity_type_handle.create_dataset(
+                    "PatternMap",
+                    data=np.asarray(
+                        list(value_map.pattern_map.items()),
+                        dtype=entity_type.value_map.PATTERN_DTYPE,
+                    ),
+                )
+                entity_type_handle.create_dataset(
+                    "PatternNames",
+                    data=np.asarray(
+                        value_map.pattern_names, h5py.special_dtype(vlen=str)
+                    ),
+                )
+
+                patterns = np.empty(
+                    len(value_map.pattern_names),
+                    dtype=h5py.special_dtype(vlen=np.uint8),
+                )
+                for ii, pattern in enumerate(value_map.patterns):
+                    patterns[ii] = pattern
+
+                entity_type_handle.create_dataset(
+                    "Patterns",
+                    data=patterns,
+                )
 
     @staticmethod
     def write_data_map(file: str | h5py.File, data: ReferencedData):
