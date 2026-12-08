@@ -518,7 +518,7 @@ class H5Reader:
                 )
                 type_attributes["pattern_names"] = np.strings.decode(
                     type_handle["PatternNames"][:].astype(bytes), encoding="utf-8"
-                )
+                ).tolist()
                 type_attributes["patterns"] = type_handle["Patterns"][:].tolist()
 
         return type_attributes
