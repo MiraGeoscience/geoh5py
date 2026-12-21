@@ -277,7 +277,7 @@ def test_create_geoimage_full_georeferencing(tmp_path):  # pylint: disable=too-m
 
         # Setting image from byte
         geoimage_copy = GeoImage.create(workspace, name="MyGeoImageTwin")
-        geoimage_copy.image = geoimage.image_data.file_bytes
+        geoimage_copy.image = list(geoimage.image_data.file_bytes.values())[0]
         assert geoimage_copy.image == geoimage.image, "Error setting image from bytes."
 
         # Re-load from file
@@ -585,7 +585,7 @@ def test_converting_rotated_images(tmp_path):
         np.testing.assert_almost_equal(grid_test.v_cell_size, grid.v_cell_size)
         np.testing.assert_almost_equal(grid_test.u_count, grid.u_count)
         np.testing.assert_almost_equal(grid_test.v_count, grid.v_count)
-        assert grid_test.origin == grid.origin
+        np.testing.assert_almost_equal(grid_test.origin, grid.origin)
         np.testing.assert_almost_equal(grid_test.rotation, grid.rotation)
 
         assert all(

@@ -52,14 +52,12 @@ class ConcatenatedObject(Concatenated, ObjectBase):
 
     def create_property_group(
         self,
-        name=None,
         property_group_type: GroupTypeEnum | str = GroupTypeEnum.INTERVAL,
         **kwargs,
     ) -> ConcatenatedPropertyGroup:
         """
         Create a new :obj:`~geoh5py.groups.property_group.PropertyGroup`.
 
-        :param name: Name of the property group.
         :param property_group_type: Type of property group.
         :param kwargs: Any arguments taken by the
             :obj:`~geoh5py.groups.property_group.PropertyGroup` class.
@@ -67,7 +65,7 @@ class ConcatenatedObject(Concatenated, ObjectBase):
         :return: A new :obj:`~geoh5py.groups.property_group.PropertyGroup`
         """
         prop_group = ConcatenatedPropertyGroup(
-            self, name=name, property_group_type=property_group_type, **kwargs
+            self, property_group_type=property_group_type, **kwargs
         )
 
         return prop_group
@@ -82,9 +80,13 @@ class ConcatenatedObject(Concatenated, ObjectBase):
             if "Property:" in key:
                 child_data = self.workspace.get_entity(uuid.UUID(value))[0]
                 if child_data is None:
-                    attributes: dict = self.concatenator.get_concatenated_attributes(
-                        value
-                    ).copy()
+                    attributes = {
+                        INV_KEY_MAP.get(attr, attr): val
+                        for attr, val in self.concatenator.get_concatenated_attributes(
+                            value
+                        ).items()
+                    }
+
                     attributes["parent"] = self
                     self.workspace.create_from_concatenation(attributes)
                 elif not isinstance(child_data, ConcatenatedPropertyGroup):

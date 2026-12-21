@@ -1,0 +1,12 @@
+name: WIP status
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+jobs:
+  call-workflow-wip-status:
+    uses: MiraGeoscience/CI-tools/.github/workflows/reusable-wip-status.yml@edb72d7524d25db3b4eb976890eb6837a8eb39f8 # v4.0.1
+    permissions:
+      contents: read
+      statuses: write

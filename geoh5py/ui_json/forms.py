@@ -20,7 +20,7 @@
 
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
 import numpy as np
@@ -36,9 +36,11 @@ from pydantic import (
 from pydantic.alias_generators import to_camel, to_snake
 
 from geoh5py.groups import GroupTypeEnum
+from geoh5py.shared.utils import dict_mapper, none2str, path2str, str2none
 from geoh5py.ui_json.annotations import (
     AssociationOptions,
     DataTypeOptions,
+    ExcludeIfNone,
     GroupTypes,
     MeshTypes,
     OptionalUUID,
@@ -85,6 +87,7 @@ class BaseForm(BaseModel):
         optional or True if a bool type.
     :param placeholder_text: Text displayed in ui element when no data
         has been provided.
+    :param visible: Whether the form is displayed
     """
 
     model_config = ConfigDict(
@@ -110,6 +113,7 @@ class BaseForm(BaseModel):
     group_dependency: str = ""
     group_dependency_type: DependencyType = DependencyType.ENABLED
     placeholder_text: str = ""
+    visible: bool = True
 
     @classmethod
     def infer(
@@ -172,6 +176,7 @@ class LabelForm(BaseForm):
     """
 
     value: None = None
+    icon: Literal["information", "warning", "critical", "question"] | None = None
 
 
 class StringForm(BaseForm):
@@ -225,8 +230,8 @@ class IntegerForm(BaseForm):
     """
 
     value: int
-    min: float = -np.inf
-    max: float = np.inf
+    min: ExcludeIfNone = None
+    max: ExcludeIfNone = None
 
 
 class FloatForm(BaseForm):
@@ -246,8 +251,8 @@ class FloatForm(BaseForm):
     """
 
     value: float
-    min: float = -np.inf
-    max: float = np.inf
+    min: ExcludeIfNone = None
+    max: ExcludeIfNone = None
     precision: int = 2
     line_edit: bool = True
 
@@ -326,17 +331,34 @@ class FileForm(BaseForm):
     :param file_type: List of file extensions (without the dot) for each file type.
     """
 
-    value: Path
+    value: Path | None
     file_description: list[str]
     file_type: list[str]
 
+    @field_validator("value", mode="before")
+    @classmethod
+    def str2path(cls, value):
+        return dict_mapper(
+            value, [str2none, lambda val: Path(val) if val is not None else None]
+        )
+
     @field_serializer("value", when_used="json")
-    def to_string(self, value: Path) -> str:
-        return str(value)
+    def to_string(self, value: Path | None) -> str:
+        return dict_mapper(value, [none2str, path2str])
+
+    @property
+    def file_ext_lower(self):
+        """
+        Return the file extensions in lower case with a leading dot.
+        """
+        return ["." + ext.lower() for ext in self.file_type]
 
     @model_validator(mode="after")
     def value_file_type(self):
-        if self.value.suffix[1:] not in self.file_type:
+        if (
+            self.value is not None
+            and self.value.suffix.lower() not in self.file_ext_lower
+        ):
             raise ValueError(f"Provided file {self.value} has an invalid extension.")
         return self
 
@@ -359,7 +381,7 @@ class MultiFileForm(BaseForm):
 
     @field_serializer("value", when_used="json")
     def to_string(self, value: list[Path]) -> str:
-        return ";".join([str(path) for path in value])
+        return ";".join([dict_mapper(path, [none2str, path2str]) for path in value])
 
     @field_validator("file_multi", mode="before")
     @classmethod
@@ -371,11 +393,21 @@ class MultiFileForm(BaseForm):
     def valid_file(cls, value):
         bad_paths = []
         for path in value:
+            if path is None:
+                continue
+
             if not path.exists():
                 bad_paths.append(path)
         if any(bad_paths):
             raise ValueError(f"Provided path(s) {bad_paths} does not exist.")
         return value
+
+    @property
+    def file_ext_lower(self):
+        """
+        Return the file extensions in lower case with a leading dot.
+        """
+        return ["." + ext.lower() for ext in self.file_type]
 
     @model_validator(mode="after")
     def same_length(self):
@@ -387,8 +419,12 @@ class MultiFileForm(BaseForm):
     def value_file_type(self):
         bad_paths = []
         for path in self.value:
-            if path.suffix[1:] not in self.file_type:
+            if path is None:
+                continue
+
+            if path.suffix.lower() not in self.file_ext_lower:
                 bad_paths.append(path)
+
         if any(bad_paths):
             raise ValueError(f"Provided paths {bad_paths} have invalid extensions.")
         return self
@@ -438,6 +474,30 @@ class ObjectForm(BaseForm):
 
     value: OptionalUUID
     mesh_type: MeshTypes
+
+
+class MultiObjectForm(BaseForm):
+    """
+    Geoh5py object uijson form.
+
+    Shares documented attributes with the BaseForm.
+
+    :param mesh_type: List of object types that restricts the options in the
+        Geoscience ANALYST ui.json dropdown.
+    """
+
+    value: OptionalUUIDList
+    mesh_type: MeshTypes
+    multi_select: bool = True
+
+    @field_validator("multi_select", mode="before")
+    @classmethod
+    def only_multi_select(cls, value: bool) -> bool:
+        """Validate that multi_select is True."""
+        if not value:
+            raise ValueError("MultiObjectForm must have multi_select: True.")
+
+        return value
 
 
 class GroupForm(BaseForm):
@@ -500,15 +560,11 @@ class DataGroupForm(DataForm):
     data_group_type: GroupTypeEnum | list[GroupTypeEnum]
 
 
-class GroupMultiDataForm(BaseForm):
+class DrillholeGroupDataForm(BaseForm):
     """
-    Uijson form for selecting (multi) data within a group.
+    Uijson form for selecting (multi) data within a DrillholeGroup.
 
     Shares documented attributes with the BaseForm.
-
-    Note: For now, it seems to work only with DrillholesGroup,
-    but it could be extended to other groups types in the future
-    (just Geoscience ANALYST ui.json restriction).
 
     :param group_value: The group containing the objects containing the data.
     :param group_type: List of group types that restricts the options in the
@@ -586,9 +642,10 @@ class DataOrValueForm(DataFormMixin, BaseForm):
     value: float | int
     is_value: bool
     property: OptionalUUID
-    min: float = -np.inf
-    max: float = np.inf
+    min: ExcludeIfNone = None
+    max: ExcludeIfNone = None
     precision: int = 2
+    line_edit: bool = False
 
     def flatten(self) -> UUID | float | int | None:
         """Returns the data for the form."""
@@ -807,7 +864,7 @@ def filter_candidates_by_type_checking(
         validation = TypeAdapter(annotation)
         try:
             value = data.get("value")
-            strict = isinstance(value, (int, float, bool))
+            strict = isinstance(value, (int, float, bool, str))
             validation.validate_python(value, strict=strict)
             filtered_candidates.append(candidate)
         except ValidationError:

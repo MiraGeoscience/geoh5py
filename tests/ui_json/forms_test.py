@@ -29,8 +29,8 @@ import pytest
 from pydantic import ValidationError
 
 from geoh5py import Workspace
-from geoh5py.data import DataAssociationEnum, DataTypeEnum
-from geoh5py.groups import GroupTypeEnum, PropertyGroup
+from geoh5py.data import DataAssociationEnum, PrimitiveTypeEnum
+from geoh5py.groups import DrillholeGroup, GroupTypeEnum, UIJsonGroup
 from geoh5py.objects import Curve, DrapeModel, Points, Surface
 from geoh5py.ui_json.forms import (
     BaseForm,
@@ -41,14 +41,15 @@ from geoh5py.ui_json.forms import (
     DataOrValueForm,
     DataRangeForm,
     DirectoryForm,
+    DrillholeGroupDataForm,
     FileForm,
     FloatForm,
     GroupForm,
-    GroupMultiDataForm,
     IntegerForm,
     LabelForm,
     MultiChoiceForm,
     MultiFileForm,
+    MultiObjectForm,
     MultiSelectDataForm,
     ObjectForm,
     RadioLabelForm,
@@ -56,14 +57,14 @@ from geoh5py.ui_json.forms import (
     all_subclasses,
     indicator_attributes,
 )
-from geoh5py.ui_json.ui_json import BaseUIJson
+from geoh5py.ui_json.ui_json import UIJson
 
 
 def setup_from_uijson(workspace, form):
-    class MyBaseUIJson(BaseUIJson):
+    class MyUIJson(UIJson):
         my_param: type(form)
 
-    uijson = MyBaseUIJson.model_construct(
+    uijson = MyUIJson.model_construct(
         version="blahblah",
         title="my title",
         geoh5=workspace.h5file,
@@ -73,7 +74,7 @@ def setup_from_uijson(workspace, form):
         my_param=form,
     )
     uijson.write(workspace.h5file.parent / "test.ui.json")
-    uijson = MyBaseUIJson.read(workspace.h5file.parent / "test.ui.json")
+    uijson = MyUIJson.read(workspace.h5file.parent / "test.ui.json")
     return uijson.my_param
 
 
@@ -152,6 +153,9 @@ def test_label_form():
     with pytest.raises(ValueError, match=msg):
         _ = LabelForm(label="name", value=1)
 
+    with pytest.raises(ValidationError, match="Input should be"):
+        _ = LabelForm(label="name", icon="bad")
+
 
 def test_string_form():
     form = StringForm(label="name", value="test")
@@ -185,22 +189,27 @@ def test_bool_form():
 
 
 def test_integer_form():
-    form = IntegerForm(label="name", value=2)
+    form = IntegerForm(label="name", value=2, min=None, max=None)
     assert form.label == "name"
     assert form.value == 2
-    assert form.min == -np.inf
-    assert form.max == np.inf
+    assert form.min is None
+    assert form.max is None
     msg = "Input should be a valid integer"
     with pytest.raises(ValueError, match=msg):
         _ = IntegerForm(label="name", value="nope")
+
+    serialized = form.model_dump()
+
+    assert "min" not in serialized
+    assert "max" not in serialized
 
 
 def test_float_form():
     form = FloatForm(label="name", value=2.0)
     assert form.label == "name"
     assert form.value == 2.0
-    assert form.min == -np.inf
-    assert form.max == np.inf
+    assert form.min is None
+    assert form.max is None
     assert form.precision == 2
     assert form.line_edit
 
@@ -266,6 +275,26 @@ def test_file_form(tmp_path):
             file_type=["wrong_ext"],
         )
 
+    # Blank form
+    file_form = FileForm(
+        label="file",
+        value="",
+        file_description=["something"],
+        file_type=["ext"],
+    )
+
+    assert file_form.value is None
+
+    # Case insensitive extension
+    file_form = FileForm(
+        label="file",
+        value=filepath,
+        file_description=["something"],
+        file_type=["EXT"],
+    )
+
+    assert file_form.value == tmp_path / "my_file.ext"
+
 
 def test_multi_file_form(tmp_path):
     with Workspace.create(tmp_path / "test.geoh5") as geoh5:
@@ -277,7 +306,7 @@ def test_multi_file_form(tmp_path):
             value=[str(p) for p in paths],
             file_description=["something"],
             file_type=["ext"],
-            file_multi=None,
+            file_multi=True,
         )
 
         multi_file_form = setup_from_uijson(geoh5, multi_file_form)
@@ -319,6 +348,25 @@ def test_multi_file_form(tmp_path):
             file_multi=True,
         )
 
+    # Test blank form
+    form = MultiFileForm(
+        label="Files",
+        value="",
+        file_description=["something"],
+        file_type=["ext"],
+        file_multi=True,
+    )
+
+    assert form.value == [None]
+
+    form = MultiFileForm(
+        label="Files",
+        value=[str(p) for p in paths],
+        file_description=["something"],
+        file_type=["EXT"],
+        file_multi=True,
+    )
+
 
 def test_directory_form(tmp_path):
     with Workspace.create(tmp_path / "test.geoh5") as geoh5:
@@ -359,18 +407,44 @@ def test_object_form():
         _ = ObjectForm(label="name", value=obj_uid, mesh_type=[Points, bad_uid_string])
 
 
+def test_multi_object_form():
+    obj_uid = str(uuid.uuid4())
+    form = MultiObjectForm(label="name", value=[obj_uid], mesh_type=[Points, Surface])
+    assert form.value == [uuid.UUID(obj_uid)]
+    assert form.mesh_type == [Points, Surface]
+
+    with pytest.raises(ValidationError, match="Input should be a valid UUID"):
+        _ = MultiObjectForm(
+            label="name",
+            value=["not a uuid"],
+            mesh_type=[Points, Surface],
+        )
+
+    bad_uid_string = str(uuid.uuid4())
+    msg = (
+        f"Provided type_uid string {bad_uid_string} is not a recognized geoh5py "
+        f"object or group type uid"
+    )
+    with pytest.raises(ValidationError, match=msg):
+        _ = MultiObjectForm(
+            label="name", value=obj_uid, mesh_type=[Points, bad_uid_string]
+        )
+
+
 def test_object_form_mesh_type():
     obj_uid = str(uuid.uuid4())
     form = ObjectForm(label="name", value=obj_uid, mesh_type=Points)
-    assert form.mesh_type == [Points]
+    assert form.mesh_type == Points
 
     obj_uid = str(uuid.uuid4())
-    form = ObjectForm(label="name", value=obj_uid, mesh_type=Points.default_type_uid())
+    form = ObjectForm(
+        label="name", value=obj_uid, mesh_type=[Points.default_type_uid()]
+    )
     assert form.mesh_type == [Points]
 
     obj_uid = str(uuid.uuid4())
     form = ObjectForm(
-        label="name", value=obj_uid, mesh_type=str(Points.default_type_uid())
+        label="name", value=obj_uid, mesh_type=[str(Points.default_type_uid())]
     )
     assert form.mesh_type == [Points]
 
@@ -381,7 +455,7 @@ def test_object_form_mesh_type():
     assert form.mesh_type == [Points, Curve]
 
     form = ObjectForm(label="name", value=obj_uid, mesh_type="Points")
-    assert form.mesh_type == [Points]
+    assert form.mesh_type == Points
 
     form = ObjectForm(label="name", value=obj_uid, mesh_type=["Points", "Curve"])
     assert form.mesh_type == [Points, Curve]
@@ -448,7 +522,7 @@ def test_data_form():
         data_type=["Float", "Integer"],
     )
     assert form.association == [DataAssociationEnum.VERTEX, DataAssociationEnum.CELL]
-    assert form.data_type == [DataTypeEnum.FLOAT, DataTypeEnum.INTEGER]
+    assert form.data_type == [PrimitiveTypeEnum.FLOAT, PrimitiveTypeEnum.INTEGER]
 
     data_uid_2 = str(uuid.uuid4())
     form = DataForm(
@@ -476,7 +550,7 @@ def test_data_group_form():
     assert form.data_group_type == GroupTypeEnum.STRIKEDIP
     assert form.parent == "Da-da"
     assert form.association == [DataAssociationEnum.VERTEX, DataAssociationEnum.CELL]
-    assert form.data_type == [DataTypeEnum.FLOAT, DataTypeEnum.INTEGER]
+    assert form.data_type == [PrimitiveTypeEnum.FLOAT, PrimitiveTypeEnum.INTEGER]
 
 
 def test_data_or_value_form():
@@ -761,7 +835,7 @@ def test_base_form_infer(tmp_path):
     )
     assert form == ObjectForm
     form = BaseForm.infer(
-        {"label": "test", "groupType": PropertyGroup, "value": str(uuid.uuid4())},
+        {"label": "test", "groupType": DrillholeGroup, "value": str(uuid.uuid4())},
     )
     assert form == GroupForm
     form = BaseForm.infer(
@@ -804,23 +878,23 @@ def test_base_form_infer(tmp_path):
             "parent": "my_param",
             "association": "Vertex",
             "dataType": "Float",
-            "groupType": [PropertyGroup],
+            "groupType": [DrillholeGroup],
             "groupValue": str(uuid.uuid4()),
             "multiSelect": False,
         }
     )
-    assert form == GroupMultiDataForm
+    assert form == DrillholeGroupDataForm
     form = BaseForm.infer(
         {
             "label": "test",
             "multiselect": True,
-            "groupType": PropertyGroup,
+            "groupType": DrillholeGroup,
             "groupValue": str(uuid.uuid4()),
             "dataType": "Float",
             "value": ["bidon"],
         }
     )
-    assert form == GroupMultiDataForm
+    assert form == DrillholeGroupDataForm
     form = BaseForm.infer(
         {
             "label": "test",
@@ -898,31 +972,77 @@ def test_all_subclasses():
     assert all_subclasses(TestFour) == []
 
 
+def test_group_form():
+    group_uid = str(uuid.uuid4())
+
+    form = GroupForm(
+        label="name",
+        value=group_uid,
+        group_type=DrillholeGroup,
+        tooltip=["some ", "tooltip ", "text"],
+    )
+
+    with pytest.raises(ValueError, match="Input should be a subclass of Group"):
+        GroupForm(
+            label="name",
+            value=group_uid,
+            group_type=Points,
+        )
+
+    with pytest.raises(
+        ValueError,
+        match="Provided string abc is not a recognized geoh5py object or group type",
+    ):
+        GroupForm(
+            label="name",
+            value=group_uid,
+            group_type="abc",
+        )
+
+    form_str = GroupForm(
+        label="name",
+        value=group_uid,
+        group_type=DrillholeGroup._TYPE_UID,
+        tooltip=["some ", "tooltip ", "text"],
+    )
+
+    assert form == form_str
+
+    form_multi = GroupForm(
+        label="name",
+        value=str(group_uid),
+        group_type=[DrillholeGroup, UIJsonGroup],
+        tooltip=["some ", "tooltip ", "text"],
+    )
+    assert len(form_multi.group_type) == 2
+
+
 def test_multi_data_group_form():
     group_uid = str(uuid.uuid4())
     data_uid_1 = str(uuid.uuid4())
     data_uid_2 = str(uuid.uuid4())
-    form = GroupMultiDataForm(
+    form = DrillholeGroupDataForm(
         label="name",
         value=[data_uid_1, data_uid_2],
-        group_type=PropertyGroup,
+        group_type=DrillholeGroup,
         data_type=["Float", "Integer"],
         group_value=group_uid,
         multi_select=True,
         tooltip=["some ", "tooltip ", "text"],
     )
+
     assert form.label == "name"
     assert form.value == [data_uid_1, data_uid_2]
     assert form.group_value == uuid.UUID(group_uid)
-    assert form.data_type == [DataTypeEnum.FLOAT, DataTypeEnum.INTEGER]
+    assert form.data_type == [PrimitiveTypeEnum.FLOAT, PrimitiveTypeEnum.INTEGER]
     assert form.multi_select
     assert form.tooltip == ["some ", "tooltip ", "text"]
 
     with pytest.raises(TypeError, match="'value' must be a list"):
-        _ = GroupMultiDataForm(
+        _ = DrillholeGroupDataForm(
             label="name",
             value=data_uid_1,
-            group_type=PropertyGroup,
+            group_type=DrillholeGroup,
             data_type="Float",
             group_value=group_uid,
         )

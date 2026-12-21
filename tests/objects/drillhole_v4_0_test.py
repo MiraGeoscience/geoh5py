@@ -27,14 +27,15 @@ from __future__ import annotations
 import random
 import string
 
+import h5py
 import numpy as np
 import pytest
 from h5py import special_dtype
+from PIL import Image
 
 from geoh5py.data import FloatData, data_type
 from geoh5py.groups import ContainerGroup, DrillholeGroup, Group
 from geoh5py.objects import Drillhole, ObjectBase
-from geoh5py.shared import fetch_h5_handle
 from geoh5py.shared.concatenation import (
     ConcatenatedData,
     ConcatenatedObject,
@@ -42,7 +43,7 @@ from geoh5py.shared.concatenation import (
     Concatenator,
 )
 from geoh5py.shared.concatenation.drillholes_group_table import DrillholesGroupTable
-from geoh5py.shared.utils import as_str_if_uuid, compare_entities
+from geoh5py.shared.utils import as_str_if_uuid, compare_entities, fetch_h5_handle
 from geoh5py.workspace import Workspace
 
 
@@ -491,7 +492,7 @@ def test_append_data_to_tables(tmp_path):
             ignore=["_metadata", "_parent"],
         )
 
-        well_b_reload = workspace.get_entity("Number 2")[0]
+        well_b_reload = workspace.get_entity("Number 2(1)")[0]
 
         compare_entities(
             well_b,
@@ -519,7 +520,7 @@ def test_append_data_to_tables(tmp_path):
         )
 
         assert (
-            workspace.get_entity("Number 2")[0].get_data_list()
+            workspace.get_entity("Number 2(1)")[0].get_data_list()
             == well_b.get_data_list()
         )
 
@@ -1119,12 +1120,15 @@ def test_surveys_info(tmp_path):
 
     surveys = dh_group.data["Surveys"].view("<f4").reshape((-1, 3))
 
-    new_dtype = [
-        ("Depth", "<f4"),
-        ("Azimuth", "<f4"),
-        ("Dip", "<f4"),
-        ("Info", special_dtype(vlen=str)),
-    ]
+    new_dtype = np.dtype(
+        [
+            ("Depth", "<f4"),
+            ("Azimuth", "<f4"),
+            ("Dip", "<f4"),
+            ("Info", special_dtype(vlen=str)),
+        ],
+        align=True,
+    )
     values = []
 
     for val in surveys:
@@ -1157,3 +1161,89 @@ def test_surveys_info(tmp_path):
     with workspace.open():
         dh = workspace.get_entity("Info Drillhole")[0]
         assert len(dh.surveys) == 5
+
+
+def test_add_file_vertices(tmp_path):
+    h5file_path = tmp_path / r"test_append_data_to_tables.geoh5"
+
+    _, workspace = create_drillholes(h5file_path, version=2.0, ga_version="1.0")
+
+    xx, yy = np.meshgrid(np.arange(128), np.arange(128))
+    diagonal = ((xx + yy) / (128 + 128) * 255).astype("uint8")
+    image_data = np.stack([diagonal, diagonal, diagonal], axis=-1)
+    image = Image.fromarray(image_data, "RGB")
+    image_path = tmp_path / "test_tagged.tif"
+    image.save(image_path, exif=image.getexif())
+
+    with workspace.open():
+        drillhole = workspace.get_entity("well")[0]
+
+        drillhole.add_file_vertices(
+            dict.fromkeys(["a.tif", "b.tif", "c.tif"], image_path),
+            np.vstack(
+                [
+                    [1, 10],
+                    [20, 30],
+                    [40, 50],
+                ]
+            ),
+            name="test_file_data",
+        )
+
+    with workspace.open():
+        drillhole = workspace.get_entity("well")[0]
+        file_data = drillhole.get_data("File")[0]
+        assert len(file_data.file_bytes) == 3
+        assert len(file_data.values) == 3
+        assert np.all(file_data.values == ["a.tif", "b.tif", "c.tif"])
+
+
+def test_empty_index(tmp_path):
+    path = tmp_path / f"{__name__}.geoh5"
+
+    with Workspace.create(path) as workspace:
+        group = DrillholeGroup.create(workspace, name="Planned holes")
+        hole = Drillhole.create(
+            workspace,
+            parent=group,
+            name="DH-01",
+            collar=[0.0, 0.0, 0.0],
+            end_of_hole=10.0,
+        )
+        group_uid, hole_uid = group.uid, hole.uid
+
+    # Control: a drillhole without stored surveys is readable.
+    with Workspace(path, mode="r"):
+        print("Before adding zero-size index: opens successfully", flush=True)
+
+    index_dtype = np.dtype(
+        [
+            ("Start index", "<u4"),
+            ("Size", "<u4"),
+            ("Object ID", h5py.string_dtype()),
+            ("Data ID", h5py.string_dtype()),
+        ]
+    )
+    row = (
+        0,
+        0,
+        f"{{{hole_uid}}}",
+        "{00000000-0000-0000-0000-000000000000}",
+    )
+
+    with h5py.File(path, "r+") as file:
+        root = file[next(iter(file))]
+        concatenated = root["Groups"][f"{{{group_uid}}}"]["Concatenated Data"]
+        index = concatenated.require_group("Index")
+        data = concatenated.require_group("Data")
+        label = "Property Group IDs"
+        assert label not in index
+        assert label not in data
+        assert label not in concatenated
+        index.create_dataset(label, data=np.array([row], dtype=index_dtype))
+
+    with Workspace(path, mode="r") as workspace:
+        group = workspace.get_entity("Planned holes")[0]
+        hole = workspace.get_entity("DH-01")[0]
+        assert group.uid == group_uid
+        assert hole.uid == hole_uid

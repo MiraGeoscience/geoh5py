@@ -33,7 +33,7 @@ import h5py
 import numpy as np
 from pydantic import BaseModel
 
-from ..data import (
+from geoh5py.data import (
     CommentsData,
     Data,
     FilenameData,
@@ -41,17 +41,21 @@ from ..data import (
     ReferenceValueMap,
     TextureData,
 )
+
 from ..data.data_type import DataType, GeometricDataValueMapType, ReferenceDataType
+from ..data.text_data import text_formatting
 from ..groups import Group, GroupType, PropertyGroup, RootGroup
 from ..objects import ObjectBase, ObjectType
-from ..shared import FLOAT_NDV, Entity, EntityType, fetch_h5_handle
+from ..shared import FLOAT_NDV
 from ..shared.concatenation import Concatenator
-from ..shared.utils import KEY_MAP, as_str_if_uuid, dict_mapper
+from ..shared.entity import Entity
+from ..shared.entity_type import EntityType
+from ..shared.utils import KEY_MAP, as_str_if_uuid, dict_mapper, fetch_h5_handle
 from .utils import str_from_subtype, str_from_type
 
 
 if TYPE_CHECKING:
-    from .. import shared, workspace
+    from .. import workspace
 
 
 class H5Writer:
@@ -169,7 +173,7 @@ class H5Writer:
         file: str | h5py.File,
         entity,
         return_parent: bool = False,
-    ) -> None | h5py.Group:
+    ) -> h5py.Group | None:
         """
         Get a pointer to an :obj:`~geoh5py.shared.entity.Entity` in geoh5.
 
@@ -331,13 +335,21 @@ class H5Writer:
                 )
             elif attribute == "texture_image":
                 H5Writer.write_texture_image(h5file, entity)
+            elif attribute == "compressed_textures":
+                H5Writer.write_compressed_textures(h5file, entity)
             elif attribute in [
                 "values",
             ]:
                 H5Writer.write_data_values(
                     h5file, entity, attribute, compression, **kwargs
                 )
-            elif attribute in ["metadata", "options"]:
+            elif attribute in [
+                "metadata",
+                "options",
+                "parameters",
+                "gif_parameters",
+                "feature_list",
+            ]:
                 H5Writer.write_metadata(h5file, entity, attribute, **kwargs)
             elif attribute in [
                 "cells",
@@ -392,7 +404,7 @@ class H5Writer:
 
             for key, attr in entity.attribute_map.items():
                 try:
-                    value = getattr(entity, attr)
+                    value = getattr(entity, f"_{attr}")
                 except AttributeError:
                     continue
 
@@ -448,7 +460,7 @@ class H5Writer:
     @staticmethod
     def write_color_map(
         file: str | h5py.File,
-        entity_type: shared.EntityType,
+        entity_type: EntityType,
     ) -> None:
         """
         Add :obj:`~geoh5py.data.color_map.ColorMap` to a
@@ -503,8 +515,6 @@ class H5Writer:
             if entity_type_handle is None:
                 return
 
-            dtype = np.dtype([("Key", "<u4"), ("Value", H5Writer.str_type)])
-
             if value_map is None:
                 value_map = entity_type.value_map
 
@@ -520,7 +530,7 @@ class H5Writer:
 
             H5Writer.create_dataset(
                 entity_type_handle,
-                value_map.map.astype(dtype),
+                value_map.map.astype(entity_type.value_map.MAP_DTYPE),
                 name,
             )
 
@@ -852,6 +862,43 @@ class H5Writer:
                 entity.workspace.repack = True
 
     @staticmethod
+    def update_binary_entries(file, entity):
+        """
+        Update the binary entries of a :obj:`~geoh5py.shared.entity.Entity`.
+
+        :param file: Name or handle to a geoh5 file.
+        :param entity: Target :obj:`~geoh5py.shared.entity.Entity`.
+        """
+        with fetch_h5_handle(file, mode="r+") as h5file:
+            entity_handle = H5Writer.fetch_handle(h5file, entity.parent.parent)
+
+            if entity_handle is None or "Concatenated Data" not in entity_handle:
+                return
+
+            entity_handle = entity_handle["Concatenated Data"]["Data"]
+
+            if "Binary" not in entity_handle:
+                entity_handle.create_group("Binary", track_order=True)
+
+            entity_handle = entity_handle["Binary"]
+
+            for elem, blob in entity.file_bytes.items():
+                uuid_name = (
+                    as_str_if_uuid(entity.parent.uid)
+                    + as_str_if_uuid(entity.uid)
+                    + elem
+                )
+                if uuid_name in entity_handle:
+                    del entity_handle[uuid_name]
+                    entity.workspace.repack = True
+
+                entity_handle.create_dataset(
+                    uuid_name,
+                    data=np.asarray(np.void(blob[:])),
+                    shape=(1,),
+                )
+
+    @staticmethod
     def write_entity(
         file: str | h5py.File,
         entity,
@@ -918,7 +965,7 @@ class H5Writer:
     @staticmethod
     def write_entity_type(
         file: str | h5py.File,
-        entity_type: shared.EntityType | ReferenceDataType,
+        entity_type: EntityType | ReferenceDataType,
     ) -> h5py.Group:
         """
         Add an :obj:`~geoh5py.shared.entity_type.EntityType` to geoh5.
@@ -974,20 +1021,19 @@ class H5Writer:
 
         entity_handle.create_dataset(
             "Data",
-            data=entity.values,
-            dtype=h5py.special_dtype(vlen=str),
-            shape=(1,),
+            data=text_formatting(entity.values),
         )
 
-        if entity.values in entity_handle:
-            del entity_handle[entity.values]
-            entity.workspace.repack = True
+        for elem, blob in entity.file_bytes.items():
+            if elem in entity_handle:
+                del entity_handle[elem]
+                entity.workspace.repack = True
 
-        entity_handle.create_dataset(
-            entity.values,
-            data=np.asarray(np.void(entity.file_bytes[:])),
-            shape=(1,),
-        )
+            entity_handle.create_dataset(
+                elem,
+                data=np.asarray(np.void(blob[:])),
+                shape=(1,),
+            )
 
     @staticmethod
     def write_properties(
@@ -1157,4 +1203,52 @@ class H5Writer:
                 "TextureImage",
                 data=np.asarray(np.void(entity.texture_image[:])),
                 shape=(1,),
+            )
+
+    @staticmethod
+    def write_compressed_textures(file, entity: TextureData) -> None:
+        """
+        Write a dataset for texture stored as bytes.
+
+        :param file: Pointer to the geoh5 Group.
+        :param entity: Target :obj:`~geoh5py.data.texture_data.TextureData` entity.
+        """
+        with fetch_h5_handle(file, mode="r+") as h5file:
+            entity_handle = H5Writer.fetch_handle(h5file, entity)
+
+            if entity_handle is None:
+                return
+
+            if entity.compressed_textures is None:
+                raise AttributeError("Compressed textures data required.")
+
+            if "CompressedTextures" in entity_handle:
+                del entity_handle["CompressedTextures"]
+                entity.workspace.repack = True
+
+            h5_group = entity_handle.create_group(
+                "CompressedTextures", track_order=True
+            )
+
+            compressed_textures = entity.compressed_textures.model_dump()
+
+            for key, value in compressed_textures.items():
+                if isinstance(value, np.ndarray):
+                    h5_group.create_dataset(
+                        key,
+                        data=value,
+                        dtype=np.uint32,
+                        compression="gzip",
+                        compression_opts=9,
+                    )
+
+            for key, value in entity.compressed_textures.textures.items():
+                h5_group.create_dataset(
+                    key,
+                    data=np.asarray(np.void(value[:])),
+                    shape=(1,),
+                )
+
+            h5_group.attrs.create(
+                "Count", len(entity.compressed_textures.textures), dtype="int32"
             )

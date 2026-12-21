@@ -28,7 +28,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ..shared import Entity
+from geoh5py.shared.entity import Entity
+
 from ..shared.utils import mask_by_extent
 from .data_association_enum import DataAssociationEnum
 
@@ -337,9 +338,6 @@ class Data(Entity):
                 f"Input 'entity_type' with primitive_type '{primitive_type}' "
                 f"does not match the data type {type(self)}."
             )
-
-        if entity_type.name == "Entity":
-            entity_type.name = self.name
 
         return entity_type
 

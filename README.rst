@@ -41,10 +41,6 @@ geoscientific data (points, curve, surface, 2D and 3D grids) in
 ``*.geoh5`` file format. Users will be able to directly leverage the powerful visualization
 capabilities of `Geoscience ANALYST <https://mirageoscience.com/mining-industry-software/geoscience-analyst/>`_.
 
-.. contents:: Table of Contents
-   :local:
-   :depth: 3
-
 Documentation
 ^^^^^^^^^^^^^
 
@@ -74,6 +70,8 @@ To configure the development environment and tools, please see `README-dev.rst`_
 
 License
 ^^^^^^^
+Copyright (c) 2020-2026 Mira Geoscience Ltd.
+
 geoh5py is free software: you can redistribute it and/or modify
 it under the terms of the GNU Lesser General Public License as published by
 the Free Software Foundation, either version 3 of the License, or
@@ -99,11 +97,6 @@ Third Party Software notices and/or additional terms and conditions are located 
 .. _THIRD_PARTY_SOFTWARE.rst: docs/THIRD_PARTY_SOFTWARE.rst
 
 
-Copyright
-^^^^^^^^^
-Copyright (c) 2020-2026 Mira Geoscience Ltd.
-
-
 Citing geoh5py
 ^^^^^^^^^^^^^^
 
@@ -111,3 +104,7 @@ If you use **geoh5py** in your research, please cite it as follows:
 
 .. image:: https://zenodo.org/badge/207860560.svg
    :target: https://zenodo.org/badge/latestdoi/207860560
+
+Trademarks
+^^^^^^^^^^
+"Python" and the Python logos are trademarks or registered trademarks of the Python Software Foundation.

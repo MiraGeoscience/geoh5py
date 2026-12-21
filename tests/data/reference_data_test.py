@@ -29,6 +29,7 @@ import pytest
 from geoh5py.data import GeometricDataConstants, ReferenceValueMap
 from geoh5py.data.data_type import ReferencedValueMapType
 from geoh5py.groups import PropertyGroup
+from geoh5py.io.h5_writer import H5Writer
 from geoh5py.objects import Points
 from geoh5py.shared.utils import compare_entities
 from geoh5py.workspace import Workspace
@@ -71,7 +72,7 @@ def test_reference_value_map():
     with pytest.raises(KeyError, match="Key must be an positive integer"):
         ReferenceValueMap({-1: "test"})
 
-    with pytest.raises(ValueError, match="Value for key 0 must be b'Unknown'"):
+    with pytest.raises(ValueError, match="Value for key 0 must be 'Unknown'"):
         ReferencedValueMapType(workspace, value_map=((0, "test"),))
 
     with pytest.raises(ValueError, match="Array of 'value_map' must be of dtype"):
@@ -157,22 +158,17 @@ def test_add_data_map(tmp_path):
         with pytest.raises(TypeError, match="Property maps must be a dictionary"):
             data.data_maps = data_map
 
+        float_data = parent.add_data(
+            {"float_data": {"values": np.random.randn(len(parent.locations))}}
+        )
         with pytest.raises(
-            TypeError, match=r"Value map must be a numpy array or dict\."
+            TypeError, match=r"Data type must be of type 'ReferencedData'"
         ):
-            data.add_data_map("test", "abc")
+            parent.add_data_map(float_data, "float_data_map", data_map)
 
         assert data.remove_data_map("DataValues") is None
 
-        value_map = data.entity_type.value_map
-        data.entity_type.value_map = None
-
-        with pytest.raises(ValueError, match=r"Entity type must have a value map\."):
-            data.add_data_map("test", data_map)
-
-        data.entity_type.value_map = value_map
         data.add_data_map("test", data_map)
-
         data_map = np.c_[
             data.entity_type.value_map.map["Key"],
             np.random.randn(len(data.entity_type.value_map.map["Key"])),
@@ -217,6 +213,49 @@ def test_add_data_map(tmp_path):
         assert np.array_equal(
             np.asarray(list(geo_data.entity_type.value_map().values()), dtype=float),
             np.asarray(list(geo_data_2.entity_type.value_map().values()), dtype=float),
+        )
+
+
+def test_data_map_ordering(tmp_path):
+    h5file_path = tmp_path / (__name__ + ".geoh5")
+
+    with Workspace.create(h5file_path) as workspace:
+        _, data, _ = generate_value_map(workspace, unique_name=True)
+
+        # create a property group to test GEOPY-2256 bug
+        parent = data.parent
+        _ = PropertyGroup(parent, properties=[data])
+
+        data_map_a = np.c_[
+            data.entity_type.value_map.map["Key"],
+            np.random.randn(len(data.entity_type.value_map.map["Key"])),
+        ]
+        data_a = data.add_data_map("data_map_a", data_map_a)
+        data_map_b = np.c_[
+            data.entity_type.value_map.map["Key"],
+            np.random.randn(len(data.entity_type.value_map.map["Key"])),
+        ]
+        data.add_data_map("data_map_b", data_map_b)
+
+        # Manually change the order of value maps
+        entity_type_handle = H5Writer.fetch_handle(workspace.geoh5, data.entity_type)
+        del entity_type_handle["Value map 1"]
+
+        H5Writer.write_value_map(
+            workspace.geoh5,
+            data.entity_type,
+            "Value map 3",
+            data_a.entity_type.value_map,
+        )
+
+    with Workspace(h5file_path) as new_workspace:
+        data = new_workspace.get_entity("DataValues")[0]
+        np.testing.assert_array_almost_equal(
+            np.asarray(
+                data.data_maps["data_map_a"].entity_type.value_map.map["Value"],
+                dtype=float,
+            ),
+            data_map_a[:, 1],
         )
 
 
@@ -266,11 +305,7 @@ def test_create_bytes_reference(tmp_path):
 
     with Workspace.create(h5file_path) as workspace:
         points, data, _ = generate_value_map(workspace)
-
         value_map = data.entity_type.value_map()
-        for key, value in value_map.items():
-            value_map[key] = value.encode()
-
         points.add_data(
             {
                 "DataValues_bytes": {
@@ -283,8 +318,8 @@ def test_create_bytes_reference(tmp_path):
 
     with Workspace(h5file_path) as workspace:
         data = workspace.get_entity("DataValues_bytes")[0]
-        assert data.entity_type.value_map.map.dtype == np.dtype(
-            [("Key", "<u4"), ("Value", "O")]
+        assert (
+            data.entity_type.value_map.map.dtype == data.entity_type.value_map.MAP_DTYPE
         )
 
 
@@ -358,13 +393,11 @@ def test_variable_string_length(tmp_path):
         )
 
         np.testing.assert_allclose(
-            [int(val) for val in data.value_map.map["Value"] if val != b"Unknown"],
+            [int(val) for val in data.value_map.map["Value"] if val != "Unknown"],
             list(value_map.values()),
         )
 
         _, data, orig = generate_value_map(workspace, n_class=100)
 
-        values = [
-            val.decode() for val in data.value_map.map["Value"] if val != b"Unknown"
-        ]
+        values = [val for val in data.value_map.map["Value"] if val != "Unknown"]
         assert len(set(values).difference(set(orig.values()))) == 0

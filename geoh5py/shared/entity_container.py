@@ -25,6 +25,7 @@ from __future__ import annotations
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,7 +37,6 @@ from geoh5py.shared.utils import get_unique_name_from_entities
 
 
 if TYPE_CHECKING:
-    from .. import shared
     from ..groups import PropertyGroup
 
 DEFAULT_CRS = {"Code": "Unknown", "Name": "Unknown"}
@@ -115,13 +115,18 @@ class EntityContainer(Entity):
                 "Comments": self.comments.values["Comments"] + [comment_dict]
             }
 
-    def add_file(self, file: str | Path | bytes, name: str = "filename.dat"):
+    def _validate_file_data(
+        self, file: str | Path | bytes | BytesIO
+    ) -> tuple[str | None, bytes]:
         """
-        Add a file to the object or group stored as bytes on a FilenameData
+        Validate the input file data and return the file name and blob.
 
-        :param file: File name with path to import.
-        :param name: Name of the file in the workspace.
+        :param file: Either a file path (str or Path), bytes, or BytesIO object.
+
+        :return: A tuple containing the file name (or None if not applicable)
+            and the file data as bytes.
         """
+        name = None
         if isinstance(file, str):
             file = Path(file)
 
@@ -137,13 +142,27 @@ class EntityContainer(Entity):
         elif isinstance(file, bytes):
             blob = file
 
+        elif isinstance(file, BytesIO):
+            blob = file.getvalue()
+
         else:
             raise TypeError(
                 f"Input file must be a path or BytesIO object, not {type(file)}"
             )
 
+        return name, blob
+
+    def add_file(self, file: str | Path | bytes | BytesIO, name: str = "filename.dat"):
+        """
+        Add a file to the object or group stored as bytes on a FilenameData
+
+        :param file: File name with path to import.
+        :param name: Name of the file in the workspace.
+        """
+        file_name, blob = self._validate_file_data(file)
+
         name = get_unique_name_from_entities(
-            name, self.children, key="values", types=FilenameData
+            file_name or name, self.children, key="values", types=FilenameData
         )
 
         attributes = {
@@ -155,7 +174,7 @@ class EntityContainer(Entity):
         }
         entity_type = {"name": "UserFiles", "primitive_type": "FILENAME"}
 
-        file_data = self.workspace.create_entity(
+        file_data: FilenameData = self.workspace.create_entity(
             None, entity=attributes, entity_type=entity_type
         )
 
@@ -268,7 +287,7 @@ class EntityContainer(Entity):
         ]
         return sorted(name_list)
 
-    def remove_children(self, children: list[shared.Entity | PropertyGroup]):
+    def remove_children(self, children: list[Entity | PropertyGroup | None]):
         """
         Remove children from the list of children entities.
 

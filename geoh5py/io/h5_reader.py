@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -28,7 +29,8 @@ import h5py
 import numpy as np
 import psutil
 
-from ..shared import FLOAT_NDV, fetch_h5_handle
+from ..data.reference_value_map import ReferenceValueMap
+from ..shared import FLOAT_NDV
 from ..shared.exceptions import MemoryValidationError
 from ..shared.utils import (
     INV_KEY_MAP,
@@ -36,6 +38,7 @@ from ..shared.utils import (
     PROPERTY_KWARGS,
     as_str_if_utf8_bytes,
     as_str_if_uuid,
+    fetch_h5_handle,
     str2uuid,
     str_json_to_dict,
 )
@@ -115,10 +118,15 @@ class H5Reader:
             for key, value in entity.attrs.items():
                 attributes[INV_KEY_MAP.get(key, key)] = value
 
-            # TODO Use lazy pointer to data
             if entity_type != "Data":
                 for key, value in entity.items():
-                    if key.lower() in ["metadata", "options"]:
+                    if key.lower() in [
+                        "metadata",
+                        "options",
+                        "parameters",
+                        "giftools",
+                        "featurelist",
+                    ]:
                         attributes[INV_KEY_MAP[key]] = cls.fetch_metadata(
                             file, uid, entity_type, key
                         )
@@ -172,6 +180,34 @@ class H5Reader:
                 return None
 
     @classmethod
+    def fetch_data_maps(
+        cls, file: str | h5py.File, uid: uuid.UUID
+    ) -> dict[str, np.ndarray]:
+        """
+        Read the value maps of reference data.
+
+        :param file: Name or handle to a geoh5 file
+        :param uid: Target referenced data with value map
+        """
+        with fetch_h5_handle(file, mode="r+") as h5file:
+            name = list(h5file)[0]
+            entity_handle = h5file[name]["Types"]["Data types"].get(
+                as_str_if_uuid(uid), None
+            )
+
+            if entity_handle is None:
+                raise ValueError(f"Entity with uuid {uid} not found")
+
+            data_maps = {}
+            for name in entity_handle:
+                if re.match("Value map [0-9]", name):
+                    data_maps[entity_handle[name].attrs["Name"]] = entity_handle[name][
+                        :
+                    ]
+
+            return data_maps
+
+    @classmethod
     def fetch_children(
         cls, file: str | h5py.File, uid: uuid.UUID, entity_type: str
     ) -> dict:
@@ -214,6 +250,35 @@ class H5Reader:
         return children
 
     @classmethod
+    def fetch_concatenated_file_bytes(
+        cls,
+        file: str | h5py.File,
+        uid: uuid.UUID,
+        label: str,
+    ) -> tuple | None:
+        """
+        Get binary values from a concatenated group.
+
+        :param file: :obj:`h5py.File` or name of the target geoh5 file
+        :param uid: Unique identifier
+        :param label: Value identifier for the attribute requested.
+
+        :return children: [{uuid: type}, ... ]
+            List of dictionaries for the children uid and type
+        """
+        with fetch_h5_handle(file) as h5file:
+            name = list(h5file)[0]
+            group = h5file[name]["Groups"][as_str_if_uuid(uid)]["Concatenated Data"]
+
+            try:
+                bytes_value = group["Data"]["Binary"][label][()].tobytes()
+
+            except KeyError:
+                bytes_value = None
+
+        return bytes_value
+
+    @classmethod
     def fetch_concatenated_values(
         cls,
         file: str | h5py.File,
@@ -251,6 +316,9 @@ class H5Reader:
                 array = group["Data"].get(label.replace("/", "\u2044"))
                 if array is None:
                     array = group.get(label.replace("/", "\u2044"))
+
+                if array is None:
+                    return None
 
                 attribute = array[:]
 
@@ -441,7 +509,7 @@ class H5Reader:
 
         if "Value map" in type_handle:
             type_attributes["value_map"] = type_handle["Value map"][:].astype(
-                [("Key", "<u4"), ("Value", h5py.special_dtype(vlen=str))]
+                ReferenceValueMap.MAP_DTYPE
             )
         return type_attributes
 
@@ -468,7 +536,7 @@ class H5Reader:
         return uuids
 
     @classmethod
-    def fetch_file_object(
+    def fetch_file_bytes(
         cls, file: str | h5py.File, uid: uuid.UUID, file_name: str
     ) -> bytes | None:
         """
@@ -492,6 +560,41 @@ class H5Reader:
                 bytes_value = None
 
         return bytes_value
+
+    @classmethod
+    def fetch_compressed_textures(
+        cls, file: str | h5py.File, uid: uuid.UUID
+    ) -> dict[str, np.ndarray | dict[str, bytes]] | None:
+        """
+        Load compressed textures associated with an object
+
+        :param file: Name of the target geoh5 file
+        :param uid: Unique identifier of the target entity
+
+        :return values: Dictionary of compressed textures
+        """
+        with fetch_h5_handle(file) as h5file:
+            name = list(h5file)[0]
+
+            try:
+                textures = {}
+                values = {}
+                texture_group = h5file[name]["Data"][as_str_if_uuid(uid)][
+                    "CompressedTextures"
+                ]
+                for texture_name in texture_group:
+                    vals = texture_group[texture_name][()]
+                    if np.isdtype(vals.dtype, "numeric"):
+                        values[texture_name] = vals
+                    else:
+                        textures[texture_name] = vals[0].tobytes()
+
+                values["Textures"] = textures
+
+            except KeyError:
+                values = None
+
+        return values
 
     @classmethod
     def fetch_values(

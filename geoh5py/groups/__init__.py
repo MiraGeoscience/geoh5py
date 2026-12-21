@@ -25,7 +25,19 @@ from .base import Group
 from .container import ContainerGroup
 from .custom import CustomGroup
 from .drillhole import DrillholeGroup, IntegratorDrillholeGroup
-from .giftools import GiftoolsGroup
+from .fusion_table import FusionTableGroup
+from .giftools.giftools import GIFtoolsGroup
+from .giftools.gravity_gradiometry_inversion import GGInv3D
+from .giftools.gravity import GZInv3D, GZFor3D
+from .giftools.magnetics_inversion import MagInv3D
+from .giftools.dc_octree import DCOctreeInversion, DCOctreeForward
+from .giftools.ip_octree_inversion import IPOctreeInversion
+from .giftools.octree_gravity_inversion import OCTGRVDEInversion
+from .giftools.ip_3d_inversion import IPInv3D
+from .giftools.magnetic_vector_inversion import MVIInv
+from .giftools.e3d_inversion import E3DInv
+from .giftools.e3dmt_inversion import E3DMTInv
+from .giftools.h3dtd_inversion import H3DTDInv
 from .group_type import GroupType
 from .integrator import (
     AirborneTheme,

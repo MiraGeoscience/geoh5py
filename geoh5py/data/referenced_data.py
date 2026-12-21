@@ -117,7 +117,6 @@ class ReferencedData(IntegerData):
             ),
         )
 
-        # TODO: Clean up after GEOPY-2427
         if not geometric_data:
             return None
 
@@ -218,5 +217,12 @@ class ReferencedData(IntegerData):
     def nan_value(self):
         """
         Nan-Data-Value
+        """
+        return 0
+
+    @property
+    def ndv(self) -> int:
+        """
+        No-Data-Value
         """
         return 0

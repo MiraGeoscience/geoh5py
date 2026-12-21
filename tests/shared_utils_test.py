@@ -20,19 +20,22 @@
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from geoh5py import Workspace, groups, objects
 from geoh5py.objects import Points
-from geoh5py.shared.exceptions import iterable, iterable_message
 from geoh5py.shared.utils import (
     ClassIdentifierEnum,
     as_str_if_uuid,
     box_intersect,
+    dict_mapper,
     dict_to_json_str,
     equalize_string,
     inf2str,
@@ -51,22 +54,28 @@ def test_inf2str():
 
 def test_nan2str():
     assert nan2str(np.nan) == ""
+    assert nan2str(np.float32(np.nan)) == ""
+    assert nan2str(Decimal("NaN")) == ""
+    assert nan2str(float("NaN")) == ""
+    assert nan2str(float("nan")) == ""
+    assert nan2str(math.inf * 0) == ""
+    assert nan2str(np.inf * 0) == ""
+    assert nan2str(math.inf) == math.inf
+    assert nan2str(np.inf) == np.inf
+    assert nan2str(None) is None
+    assert nan2str(Fraction(1, 2)) == Fraction(1, 2)
     assert nan2str(1) == 1
     assert nan2str("a") == "a"
+    assert nan2str(np.complex64(1 + 2j)) == np.complex64(1 + 2j)
+    with Workspace() as workspace:
+        assert nan2str(workspace) is workspace
 
 
-def test_iterable():
-    assert iterable([1, 2, 4])
-    assert not iterable(2)
-    assert not iterable({"a": 1, "b": 2})
-    assert not iterable("lskdjfs")
-    assert not iterable([1], checklen=True)
+def test_dict_mapper_preserves_numpy_arrays():
+    for array in (np.array([np.nan]), np.array([np.nan, 1.0])):
+        mapped = dict_mapper({"values": array}, [nan2str])
 
-
-def test_iterable_message():
-    assert iterable_message(None) == ""
-    assert "Must be one of:" in iterable_message([1, 2, 3])
-    assert "Must be:" in iterable_message([1])
+        assert mapped["values"] is array
 
 
 def test_mask_by_extent():
@@ -198,4 +207,4 @@ def test_map_to_class():
     assert mapper[groups.ContainerGroup.default_type_uid()] == groups.ContainerGroup
     mapper = map_to_class(ClassIdentifierEnum.DEFAULT_NAME, [objects, groups])
     assert mapper[objects.DrapeModel._default_name] == objects.DrapeModel
-    assert mapper[groups.GiftoolsGroup._default_name] == groups.GiftoolsGroup
+    assert mapper[groups.GIFtoolsGroup._default_name] == groups.GIFtoolsGroup

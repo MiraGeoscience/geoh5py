@@ -20,9 +20,10 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from collections.abc import Sequence
+from xml.etree.ElementTree import Element, SubElement
 
+import defusedxml.ElementTree as ET
 import numpy as np
 
 from .data_association_enum import DataAssociationEnum
@@ -34,7 +35,7 @@ ATTRIBUTES = ["tag", "text", "attrib"]
 
 
 class VisualParameters(TextData):
-    _xml: ET.Element | None = None
+    _xml: Element | None = None
     _association = DataAssociationEnum.OBJECT
 
     def __init__(
@@ -46,7 +47,7 @@ class VisualParameters(TextData):
         super().__init__(association=association, public=public, **kwargs)
 
     @property
-    def xml(self) -> ET.Element:
+    def xml(self) -> Element:
         """
         :obj:`str` XML string.
         """
@@ -86,7 +87,7 @@ class VisualParameters(TextData):
         self.workspace.update_attribute(self, "values")
 
     @property
-    def colour(self) -> None | list:
+    def colour(self) -> list | None:
         """
         Colour of the object in [Red, Green, Blue] format.
 
@@ -128,7 +129,7 @@ class VisualParameters(TextData):
         self.set_tags(colour=str(value))
 
     @property
-    def filter_basement(self) -> None | float:
+    def filter_basement(self) -> float | None:
         """
         Filter basement tag for VPmodel.
         """
@@ -151,7 +152,7 @@ class VisualParameters(TextData):
 
         self.set_tags(filterbasement=str(value))
 
-    def get_tag(self, tag: str) -> None | ET.Element:
+    def get_tag(self, tag: str) -> Element | None:
         """
         Recover the tag element.
 
@@ -171,7 +172,7 @@ class VisualParameters(TextData):
         for tag, value in values.items():
             element = self.xml.find(tag.capitalize())
             if element is None:
-                element = ET.SubElement(self.xml, tag.capitalize())
+                element = SubElement(self.xml, tag.capitalize())
 
             element.text = str(value)
 

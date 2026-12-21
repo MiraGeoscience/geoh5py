@@ -22,19 +22,19 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import uuid
 import warnings
 import weakref
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from gc import collect
 from getpass import getuser
 from io import BytesIO
 from logging import getLogger
 from pathlib import Path
-from shutil import copy, move
-from subprocess import CalledProcessError
+from shutil import copy, copymode
 from typing import Any, ClassVar, cast
 from weakref import ReferenceType
 
@@ -42,7 +42,7 @@ import h5py
 import numpy as np
 
 from geoh5py import data, groups, objects
-from geoh5py.data import CommentsData, Data, PrimitiveTypeEnum
+from geoh5py.data import CommentsData, Data, PrimitiveTypeEnum, ReferencedData
 from geoh5py.data.data_type import DataType
 from geoh5py.data.text_data import TextData
 from geoh5py.data.visual_parameters import VisualParameters
@@ -73,6 +73,7 @@ from geoh5py.shared.utils import (
     DEFAULT_PAGE_SIZE,
     ClassIdentifierEnum,
     as_str_if_utf8_bytes,
+    as_str_if_uuid,
     clear_array_attributes,
     dict_mapper,
     get_attributes,
@@ -92,6 +93,20 @@ NETWORK_DRIVES = [
     "Box",
     "iCloud",
 ]
+
+
+def _copy_posix_acl(source: Path, target: Path) -> None:
+    """
+    Copy the POSIX access ACL (Linux only) from one file to another, if any.
+    """
+    if not (hasattr(os, "getxattr") and hasattr(os, "setxattr")):
+        return  # not available on Windows and macOS
+
+    attribute = "system.posix_acl_access"
+    with suppress(OSError):  # no ACL, or not supported by the file system
+        # pylint: disable-next=no-member
+        os.setxattr(target, attribute, os.getxattr(source, attribute))  # type: ignore[attr-defined,unused-ignore]
+
 
 TYPE_UID_TO_CLASS = map_to_class(
     ClassIdentifierEnum.DEFAULT_TYPE_UID, [groups, objects]
@@ -230,25 +245,49 @@ class Workspace(AbstractContextManager):
             and not isinstance(self._h5file, BytesIO)
             and self._h5file is not None
         ):
-            temp_file = Path(tempfile.gettempdir()) / Path(self._h5file).name
-            try:
-                subprocess.run(
-                    ["h5repack", "--native", str(self._h5file), str(temp_file)],
-                    check=True,
-                    capture_output=True,
-                    encoding="utf8",
-                )
-                Path(self._h5file).unlink()
-                move(temp_file, self._h5file, copy)
-            except FileNotFoundError:
-                pass
-            except CalledProcessError as process_error:
-                logger.error("%s\n%s", process_error.stdout, process_error.stderr)
-
+            self._repack_h5_file(self._h5file)
             self.repack = False
 
         if isinstance(self._h5file, BytesIO):
             self._h5file.seek(0)
+
+    def _repack_h5_file(self, h5file: Path) -> None:
+        """
+        Repack an HDF5 workspace in-place by writing to a unique temporary sibling file.
+        """
+        # Create a temp file in the same directory as the target to avoid copying across
+        # filesystems. Use NamedTemporaryFile to ensure a unique file name.
+        temp_repack_file: Path | None = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix=f".{h5file.stem}.repack",
+                suffix=h5file.suffix,
+                dir=h5file.parent,
+                delete=False,
+            ) as temp_file:
+                temp_repack_file = Path(temp_file.name)
+
+            subprocess.run(
+                ["h5repack", "--native", str(h5file), str(temp_repack_file)],
+                check=True,
+                capture_output=True,
+                encoding="utf8",
+            )
+            _copy_posix_acl(h5file, temp_repack_file)
+            # Temp file is created with mode 0600: keep the original permissions
+            copymode(h5file, temp_repack_file)
+            temp_repack_file.replace(h5file)
+        except FileNotFoundError:  # h5repack not installed
+            pass
+        except subprocess.CalledProcessError as error:
+            logger.error("h5repack failed:\n%s\n%s", error.stdout, error.stderr)
+        except OSError as error:
+            logger.error("Failed to repack workspace file %s: %s", h5file, error)
+        finally:
+            if temp_repack_file is not None:
+                with suppress(OSError):
+                    temp_repack_file.unlink(missing_ok=True)
 
     @property
     def contributors(self) -> np.ndarray:
@@ -261,7 +300,6 @@ class Workspace(AbstractContextManager):
     def contributors(self, value: list[str]):
         self._contributors = np.asarray(value, dtype=h5py.special_dtype(vlen=str))
 
-    # TODO Simplify return type to Entity on GEOPY-2427
     def copy_to_parent(
         self,
         entity: Entity,
@@ -393,26 +431,26 @@ class Workspace(AbstractContextManager):
         return cls(h5file=h5file, **kwargs)
 
     def create_from_concatenation(self, attributes):
-        if "Name" in attributes:
-            attributes["Name"] = attributes["Name"].replace("\u2044", "/")
+        if "name" in attributes:
+            attributes["name"] = attributes["name"].replace("\u2044", "/")
 
         recovered_entity = None
 
-        if "Object Type ID" in attributes:
+        if "object_type_id" in attributes:
             recovered_entity = self.create_entity(
                 ObjectBase,
                 save_on_creation=False,
                 entity=attributes,
-                entity_type={"uid": attributes.pop("Object Type ID")},
+                entity_type={"uid": attributes.pop("object_type_id")},
             )
 
-        elif "Type ID" in attributes:
+        elif "type_id" in attributes:
             recovered_entity = self.create_entity(
                 Data,
                 save_on_creation=False,
                 entity=attributes,
                 entity_type=self.fetch_type(
-                    uuid.UUID(attributes.pop("Type ID")), "Data"
+                    uuid.UUID(attributes.pop("type_id")), "Data"
                 ),
             )
 
@@ -427,6 +465,8 @@ class Workspace(AbstractContextManager):
         entity_class,
         entity: dict,
         entity_type: dict | EntityType,
+        save_on_creation: bool = True,
+        compression: int = 5,
     ) -> Data:
         """
         Create a new Data entity with attributes.
@@ -434,6 +474,8 @@ class Workspace(AbstractContextManager):
         :param entity_class: :obj:`~geoh5py.data.data.Data` class.
         :param entity: Properties of the entity.
         :param entity_type: Properties of the entity_type.
+        :param save_on_creation: Save the entity to geoh5 immediately.
+        :param compression: Compression level for data.
 
         :return: The newly created entity.
         """
@@ -473,6 +515,9 @@ class Workspace(AbstractContextManager):
 
         created_entity = member(entity_type=entity_type, **entity)
 
+        if save_on_creation and self.h5file is not None:
+            self.save_entity(created_entity, compression=compression)
+
         return created_entity
 
     def create_entity(
@@ -499,21 +544,35 @@ class Workspace(AbstractContextManager):
         entity = entity or {}
         entity_type = entity_type or {}
 
-        if entity_class is not RootGroup and (
-            "parent" not in entity or entity["parent"] is None
-        ):
-            entity["parent"] = self.root
+        parent = entity.get("parent")
+        if entity_class is not RootGroup and parent is None:
+            parent = self.root
+            entity["parent"] = parent
 
-        if entity_class is None or issubclass(entity_class, Data):
-            created_data = self.create_data(Data, entity, entity_type)
-            if save_on_creation and self.h5file is not None:
-                self.save_entity(created_data, compression=compression)
-            return created_data
+        if entity.get("uid") is None:
+            entity["uid"] = uuid.uuid4()
 
-        created_entity = self.create_object_or_group(entity_class, entity, entity_type)
-        if created_entity is not None and save_on_creation and self.h5file is not None:
-            self.save_entity(created_entity, compression=compression)
-        return created_entity
+        try:
+            if entity_class is None or issubclass(entity_class, Data):
+                return self.create_data(
+                    Data,
+                    entity,
+                    entity_type,
+                    save_on_creation=save_on_creation,
+                    compression=compression,
+                )
+
+            return self.create_object_or_group(
+                entity_class,
+                entity,
+                entity_type,
+                save_on_creation=save_on_creation,
+                compression=compression,
+            )
+        except Exception:
+            if parent is not None:
+                parent.remove_children(parent.get_entity(entity["uid"]))
+            raise
 
     def add_or_update_property_group(
         self, property_group: PropertyGroup, remove: bool = False
@@ -533,7 +592,12 @@ class Workspace(AbstractContextManager):
             )
 
     def create_object_or_group(
-        self, entity_class, entity: dict, entity_type: dict | EntityType
+        self,
+        entity_class,
+        entity: dict,
+        entity_type: dict | EntityType,
+        save_on_creation: bool = True,
+        compression: int = 5,
     ) -> Group | ObjectBase | None:
         """
         Create an object or a group with attributes.
@@ -542,6 +606,8 @@ class Workspace(AbstractContextManager):
             :obj:`~geoh5py.groups.group.Group` class.
         :param entity: Attributes of the entity.
         :param entity_type: Attributes of the entity_type.
+        :param save_on_creation: Save the entity to geoh5 immediately.
+        :param compression: Compression level for data.
 
         :return: A new Object or Group.
         """
@@ -587,7 +653,12 @@ class Workspace(AbstractContextManager):
                 member = ConcatenatedDrillhole
 
         entity_type = member.find_or_create_type(self, **entity_type)
-        return member(entity_type=entity_type, **entity)
+        created_entity = member(entity_type=entity_type, **entity)
+
+        if save_on_creation and self.h5file is not None:
+            self.save_entity(created_entity, compression=compression)
+
+        return created_entity
 
     def create_root(
         self, entity_attributes: dict | None = None, type_attributes: dict | None = None
@@ -650,6 +721,9 @@ class Workspace(AbstractContextManager):
         present on file.
         """
         for child in children:
+            if child is None:
+                continue
+
             if isinstance(child, PropertyGroup):
                 self._io_call(
                     H5Writer.add_or_update_property_group, child, remove=True, mode="r+"
@@ -756,6 +830,20 @@ class Workspace(AbstractContextManager):
             entity.uid,
             entity_type,
             key,
+            mode="r",
+        )
+
+    def fetch_data_maps(self, entity: ReferencedData) -> dict[str, np.ndarray]:
+        """
+        Fetch all 'Value maps' associated with a reference data.
+
+        :param entity: Unique identifier of target entity.
+
+        :return: Dictionary of named data maps
+        """
+        return self._io_call(
+            H5Reader.fetch_data_maps,
+            entity.entity_type.uid,
             mode="r",
         )
 
@@ -949,14 +1037,31 @@ class Workspace(AbstractContextManager):
 
         return self._io_call(H5Reader.fetch_values, entity.uid)
 
-    def fetch_file_object(self, uid: uuid.UUID, file_name: str) -> bytes | None:
+    def fetch_file_object(self, entity: Entity, file_name: str) -> bytes | None:
         """
         Fetch an image from file name.
         :param uid: Unique identifier of target data object.
         :param file_name: Name of the file to fetch.
         :return: Array of values.
         """
-        return self._io_call(H5Reader.fetch_file_object, uid, file_name)
+        if isinstance(entity, (ConcatenatedObject | ConcatenatedData)):
+            uuid_name = as_str_if_uuid(entity.parent.uid) + as_str_if_uuid(entity.uid)
+            return self._io_call(
+                H5Reader.fetch_concatenated_file_bytes,
+                entity.concatenator.uid,
+                uuid_name + file_name,
+            )
+
+        return self._io_call(H5Reader.fetch_file_bytes, entity.uid, file_name)
+
+    def fetch_compressed_textures(self, uid: uuid.UUID) -> dict | None:
+        """
+        Fetch compressed textures associated with a data object.
+
+        :param uid: Unique identifier of target data object.
+        :return: Dictionary of compressed textures, or None when absent.
+        """
+        return self._io_call(H5Reader.fetch_compressed_textures, uid)
 
     def finalize(self) -> None:
         """
@@ -1044,7 +1149,7 @@ class Workspace(AbstractContextManager):
         if not list_entity_uid:
             return [None]
 
-        entity_list: list[Entity | None | PropertyGroup] = []
+        entity_list: list[Entity | PropertyGroup | None] = []
         for uid in list_entity_uid:
             entity_list.append(self.find_entity(uid))
 
@@ -1517,6 +1622,14 @@ class Workspace(AbstractContextManager):
                 )
 
             self._io_call(H5Writer.clear_stats_cache, entity, mode="r+")
+
+    def update_binary_attribute(self, entity: ConcatenatedData):
+        """
+        Update the binary attribute of a ConcatenatedData entity in geoh5.
+
+        :param entity: ConcatenatedData entity to be updated.
+        """
+        self._io_call(H5Writer.update_binary_entries, entity, mode="r+")
 
     def validate_data_type(self, attributes: dict, values) -> DataType:
         """

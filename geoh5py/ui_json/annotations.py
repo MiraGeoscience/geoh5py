@@ -24,7 +24,7 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, PlainSerializer
 
-from geoh5py.data import DataAssociationEnum, DataTypeEnum
+from geoh5py.data import DataAssociationEnum, PrimitiveTypeEnum
 from geoh5py.groups import Group
 from geoh5py.objects import ObjectBase
 from geoh5py.shared.utils import (
@@ -34,13 +34,7 @@ from geoh5py.shared.utils import (
     stringify,
     workspace2path,
 )
-from geoh5py.shared.validators import (
-    to_class,
-    to_list,
-    to_path,
-    to_type_uid_or_class,
-)
-from geoh5py.ui_json.utils import optional_uuid_mapper
+from geoh5py.ui_json.utils import optional_uuid_mapper, to_class_type, to_list, to_path
 
 
 logger = logging.getLogger(__name__)
@@ -64,23 +58,19 @@ AssociationOptions = Annotated[
 ]
 
 DataTypeOptions = Annotated[
-    DataTypeEnum,
+    PrimitiveTypeEnum,
     PlainSerializer(enum_name_to_str, when_used="json"),
 ]
 
 GroupTypes = Annotated[
-    list[type[Group]],
-    BeforeValidator(to_class),
-    BeforeValidator(to_type_uid_or_class),
-    BeforeValidator(to_list),
+    list[type[Group]] | type[Group],
+    BeforeValidator(to_class_type),
     PlainSerializer(stringify, when_used="json"),
 ]
 
 MeshTypes = Annotated[
-    list[type[ObjectBase]],
-    BeforeValidator(to_class),
-    BeforeValidator(to_type_uid_or_class),
-    BeforeValidator(to_list),
+    list[type[ObjectBase]] | type[ObjectBase],
+    BeforeValidator(to_class_type),
     PlainSerializer(stringify, when_used="json"),
 ]
 
@@ -93,6 +83,12 @@ OptionalPath = Annotated[
 
 OptionalString = Annotated[
     str | None,
+    BeforeValidator(str2none),
+    PlainSerializer(none2str, when_used="json"),
+]
+
+OptionalInteger = Annotated[
+    int | None,
     BeforeValidator(str2none),
     PlainSerializer(none2str, when_used="json"),
 ]
@@ -110,13 +106,15 @@ OptionalUUIDList = Annotated[
 ]
 
 OptionalValueList = Annotated[
-    float | list[float] | None,
+    float | int | list[float] | list[int] | None,
     BeforeValidator(optional_uuid_mapper),
 ]
 
 PathList = Annotated[
-    list[Path],
+    list[Path | None],
     BeforeValidator(to_path),
     BeforeValidator(to_list),
     PlainSerializer(stringify, when_used="json"),
 ]
+
+ExcludeIfNone = Annotated[float | int | None, Field(exclude_if=lambda v: v is None)]

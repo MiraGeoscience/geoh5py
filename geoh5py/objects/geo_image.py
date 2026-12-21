@@ -76,9 +76,7 @@ class GeoImage(ObjectBase):  # pylint: disable=too-many-public-methods
     :param vertices: Array of vertices defining the four corners of the image.
     """
 
-    _TYPE_UID = uuid.UUID(
-        fields=(0x77AC043C, 0xFE8D, 0x4D14, 0x81, 0x67, 0x75E300FB835A)
-    )
+    _TYPE_UID = uuid.UUID("77ac043c-fe8d-4d14-8167-75e300fb835a")
     _default_name = "GeoImage"
     __VERTICES_DTYPE = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8")])
     _converter: type[GeoImageConversion] = GeoImageConversion
@@ -168,7 +166,6 @@ class GeoImage(ObjectBase):  # pylint: disable=too-many-public-methods
                 "Inverse mask is not implemented yet with images."
             )
 
-        # todo: image can contains several images attached as children
         if copy_children is False:
             warnings.warn(
                 "The 'copy_children' argument is not applicable to GeoImage objects."
@@ -345,10 +342,13 @@ class GeoImage(ObjectBase):  # pylint: disable=too-many-public-methods
         Get the image as a :obj:`PIL.Image` object.
         """
         if self.image_data is not None and self.image_data.file_bytes is not None:
+            if not self.image_data.file_bytes:
+                return None
             old_limit = Image.MAX_IMAGE_PIXELS
             Image.MAX_IMAGE_PIXELS = None
+            file_bytes = list(self.image_data.file_bytes.values())[0]
             try:
-                im = Image.open(BytesIO(self.image_data.file_bytes))
+                im = Image.open(BytesIO(file_bytes))
             finally:
                 Image.MAX_IMAGE_PIXELS = old_limit
             return im
@@ -598,7 +598,6 @@ class GeoImage(ObjectBase):  # pylint: disable=too-many-public-methods
 
         :return: Image converted to FileNameData object.
         """
-        # todo: this should be changed in the future to accept n dims tiff images
         if isinstance(image, np.ndarray) and image.ndim in [2, 3]:
             if image.ndim == 3 and image.shape[2] != 3:
                 raise ValueError(
@@ -716,7 +715,7 @@ class GeoImage(ObjectBase):  # pylint: disable=too-many-public-methods
         return distance_v / self.v_count
 
     def _create_geoimage_from_attributes(
-        self, parent: None | Entity | Workspace = None, **kwargs
+        self, parent: Entity | Workspace | None = None, **kwargs
     ) -> GeoImage:
         """
         Create a new GeoImage from attributes.

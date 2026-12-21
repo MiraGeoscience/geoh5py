@@ -40,15 +40,14 @@ from ..data import (
 )
 from ..data.data_type import GeometricDataValueMapType
 from ..groups.property_group import GroupTypeEnum, PropertyGroup
-from ..shared import Entity
 from ..shared.conversion import BaseConversion
+from ..shared.entity import Entity
 from ..shared.entity_container import EntityContainer
 from ..shared.utils import (
     array_is_colour,
     box_intersect,
     clear_array_attributes,
     extract_uids,
-    find_unique_name,
     get_unique_name_from_entities,
     mask_by_extent,
     str2uuid,
@@ -181,8 +180,6 @@ class ObjectBase(EntityContainer):
         property_groups: dict[PropertyGroup | None, list[Data]] = {}
         data_objects = []
 
-        names = [child.name for child in self.children if isinstance(child, Data)]
-
         for name, attr in data.items():
             if not isinstance(attr, dict):
                 raise TypeError(
@@ -197,14 +194,11 @@ class ObjectBase(EntityContainer):
                 )
                 continue
 
-            name = find_unique_name(name, names)
-            names.append(name)
-
             attr, validate_property_group = self.validate_association(
                 {**attr, "name": name}, property_group=property_group, **kwargs
             )
 
-            data_object = self.workspace.create_entity(
+            data_object: Data = self.workspace.create_entity(
                 Data,
                 entity={
                     "parent": self,
@@ -234,7 +228,6 @@ class ObjectBase(EntityContainer):
                     property_group_type=GroupTypeEnum.find_type(data_associated),
                 )
 
-        # TODO: Legacy re-sorting for old drillhole format
         self.post_processing()
 
         if len(data_objects) == 1:
@@ -253,21 +246,14 @@ class ObjectBase(EntityContainer):
         :param values: The values to add to the data map.
         :param public: Whether the data map is public or not.
         """
+        if not isinstance(data, ReferencedData):
+            raise TypeError("Data type must be of type 'ReferencedData'.")
+
         data_maps = data.data_maps or {}
 
         name = get_unique_name_from_entities(
             name, self.children, types=GeometricDataConstants
         )
-
-        if data.entity_type.value_map is None:
-            raise ValueError("Entity type must have a value map.")
-
-        # TODO: Enforce that the keys of the data map are a subset
-        #  of the value map keys once GA changes its behavior
-        # if not set(reference_data.map["Key"]).issubset(
-        #     set(self.entity_type.value_map.map["Key"])
-        # ):
-        #     raise KeyError("Data map keys must be a subset of the value map keys.")
 
         data_type = self.add_data_map_type(name, values, data.entity_type.name)
 
@@ -352,7 +338,7 @@ class ObjectBase(EntityContainer):
         if self.visual_parameters is not None:
             raise UserWarning("Visual parameters already exist.")
 
-        visual_parameters = self.workspace.create_entity(
+        visual_parameters: VisualParameters = self.workspace.create_entity(
             Data,  # type: ignore
             save_on_creation=True,
             entity={
@@ -406,7 +392,6 @@ class ObjectBase(EntityContainer):
             **kwargs,
         )
 
-        # TODO: Clean up after GEOPY-2427
         if not new_object:
             return None
 
@@ -442,23 +427,17 @@ class ObjectBase(EntityContainer):
 
     def create_property_group(
         self,
-        name=None,
-        property_group_type: GroupTypeEnum | str = GroupTypeEnum.MULTI,
         **kwargs,
     ) -> PropertyGroup:
         """
         Create a new :obj:`~geoh5py.groups.property_group.PropertyGroup`.
 
-        :param name: Name of the new property group.
-        :param property_group_type: Type of property group.
         :param kwargs: Any arguments taken by the
             :obj:`~geoh5py.groups.property_group.PropertyGroup` class.
 
         :return: A new :obj:`~geoh5py.groups.property_group.PropertyGroup`
         """
-        prop_group = PropertyGroup(
-            self, name=name, property_group_type=property_group_type, **kwargs
-        )
+        prop_group = PropertyGroup(self, **kwargs)
 
         return prop_group
 
@@ -477,7 +456,7 @@ class ObjectBase(EntityContainer):
         :return: Bounding box defined by the bottom South-West and
             top North-East coordinates,  shape(2, 3).
         """
-        if self.locations is None:
+        if self.locations.size == 0:
             return None
 
         return np.c_[self.locations.min(axis=0), self.locations.max(axis=0)].T
@@ -615,17 +594,16 @@ class ObjectBase(EntityContainer):
             _ = getattr(child, "values", None)
 
     @property
-    def locations(self) -> np.ndarray | None:
+    def locations(self) -> np.ndarray:
         """
         Exposes the vertices or centroids of the object.
         """
-        out = None
         if hasattr(self, "vertices"):
-            out = self.vertices
+            return self.vertices
         if hasattr(self, "centroids"):
-            out = self.centroids
+            return self.centroids
 
-        return out
+        return np.empty((0, 3), dtype=float)
 
     def mask_by_extent(
         self, extent: np.ndarray, inverse: bool = False
@@ -683,7 +661,7 @@ class ObjectBase(EntityContainer):
 
         return data
 
-    def remove_children(self, children: list[Entity | PropertyGroup]):
+    def remove_children(self, children: list[Entity | PropertyGroup | None]):
         """
         Remove children from the list of children entities.
 
@@ -700,7 +678,6 @@ class ObjectBase(EntityContainer):
 
         for child in children.copy():
             if child not in self._children:
-                warn(f"Child {child} not found in parent {self}.")
                 children.remove(child)
                 continue
             if (
@@ -766,10 +743,6 @@ class ObjectBase(EntityContainer):
             raise TypeError(
                 f"Input 'entity_type' must be of type {ObjectType}, not {type(entity_type)}"
             )
-
-        if entity_type.name == "Entity":
-            entity_type.name = self.name
-            entity_type.description = self.name
 
         return entity_type
 

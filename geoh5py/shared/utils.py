@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import re
 import types as types_module
 from abc import ABC
@@ -58,13 +59,17 @@ INV_KEY_MAP = {
     "Attributes": "concatenated_attributes",
     "Blob": "BLOB",
     "Boolean": "BOOLEAN",
+    "Can add group": "can_add_group",
     "Cell": "CELL",
     "Cells": "cells",
     "Clipping IDs": "clipping_ids: list | None",
     "Collar": "collar",
+    "Collar azimuth": "collar_azimuth",
+    "Collar dip": "collar_dip",
     "Color map": "color_map",
     "Colour": "COLOUR",
     "Complement filter": "complement_filter",
+    "CompressedTextures": "compressed_textures",
     "Contributors": "contributors",
     "Concatenated object IDs": "concatenated_object_ids",
     "Cost": "cost",
@@ -78,12 +83,14 @@ INV_KEY_MAP = {
     "Duplicate type on copy": "duplicate_type_on_copy",
     "End of hole": "end_of_hole",
     "Face": "FACE",
+    "featureList": "feature_list",
     "File name": "name",
     "Filename": "FILENAME",
     "Filter max": "filter_max",
     "Filter min": "filter_min",
     "Float": "FLOAT",
     "Geometric": "GEOMETRIC",
+    "GIFtools": "gif_parameters",
     "Group": "GROUP",
     "Group Name": "name",
     "GA Version": "ga_version",
@@ -98,6 +105,7 @@ INV_KEY_MAP = {
     "Modifiable": "modifiable",
     "Multi-Text": "MULTI_TEXT",
     "Name": "name",
+    "negativeIndex": "negative_index",
     "Number of bins": "number_of_bins",
     "NU": "u_count",
     "Nu": "u_count",
@@ -106,11 +114,14 @@ INV_KEY_MAP = {
     "NW": "w_count",
     "options": "options",
     "Object": "OBJECT",
+    "Object Type ID": "object_type_id",
     "Origin": "origin",
     "Octree Cells": "octree_cells",
+    "parameters": "parameters",
     "Partially hidden": "partially_hidden",
     "Pinned": "pinned",
     "Planning": "planning",
+    "positiveIndex": "positive_index",
     "Precision": "precision",
     "Primitive type": "primitive_type",
     "Prisms": "prisms",
@@ -120,10 +131,12 @@ INV_KEY_MAP = {
     "PropertyGroups": "property_groups",
     "Public": "public",
     "Referenced": "REFERENCED",
+    "referenceData": "reference_data",
     "Rotation": "rotation",
     "Scale": "scale",
     "Scientific notation": "scientific_notation",
     "Surveys": "surveys",
+    "testIndex": "test_index",
     "Text": "TEXT",
     "TextMesh Data": "text_mesh_data",
     "TextureImage": "texture_image",
@@ -131,6 +144,7 @@ INV_KEY_MAP = {
     "Trace": "trace",
     "TraceDepth": "trace_depth",
     "Transparent no data": "transparent_no_data",
+    "Type ID": "type_id",
     "Unknown": "UNKNOWN",
     "U cell delimiters": "u_cell_delimiters",
     "V cell delimiters": "v_cell_delimiters",
@@ -528,7 +542,6 @@ def str2uuid(value: Any) -> UUID | Any:
         value = value.decode("utf-8")
 
     if is_uuid(value):
-        # TODO insert validation
         return UUID(str(value))
     return value
 
@@ -569,13 +582,7 @@ def str_json_to_dict(string: str | bytes) -> dict:
     """
     value = as_str_if_utf8_bytes(string)
     json_dict = loads(value)
-
-    for key, val in json_dict.items():
-        if isinstance(val, dict):
-            for sub_key, sub_val in val.items():
-                json_dict[key][sub_key] = str2uuid(sub_val)
-        else:
-            json_dict[key] = str2uuid(val)
+    json_dict = dict_mapper(json_dict, [str2uuid])
 
     return json_dict
 
@@ -799,8 +806,6 @@ def yz_rotation_matrix(angle: float) -> np.ndarray:
 def set_attributes(entity, **kwargs):
     """
     Loop over kwargs and set attributes to an entity.
-
-    TODO: Deprecate in favor of explicit attribute setting.
     """
     for key, value in kwargs.items():
         try:
@@ -899,33 +904,39 @@ def to_tuple(value: Any) -> tuple:
     return (value,)
 
 
-def inf2str(value):  # map np.inf to "inf"
+def inf2str(value: Any) -> Any:  # map np.inf to "inf"
     if not isinstance(value, (int, float)):
         return value
     return str(value) if not np.isfinite(value) else value
 
 
-def list2str(value):
+def list2str(value: Any) -> Any:
     if isinstance(value, list):  # & (key not in exclude):
         return str(value)[1:-1]
     return value
 
 
-def none2str(value):
+def none2str(value: Any) -> Any:
     if value is None:
         return ""
     return value
 
 
-def path2str(value):
+def path2str(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
     return value
 
 
-def nan2str(value):
-    if value is np.nan:
-        return ""
+def nan2str(value: Any) -> Any:
+    if np.iscomplexobj(value):
+        return value
+    try:
+        if math.isnan(value):
+            return ""
+    except TypeError:
+        # Not a numeric value: keep original value
+        pass
     return value
 
 
@@ -1025,7 +1036,7 @@ def min_max_scaler(
     values: np.ndarray,
     min_scaler: float = 0.0,
     max_scaler: float = 1.0,
-    axis: None | int = None,
+    axis: int | None = None,
 ) -> np.ndarray:
     """
     Min-Max scale an array.
@@ -1141,20 +1152,24 @@ def get_unique_name_from_entities(
     :return: A unique name.
     """
 
-    def child_check(child_: Any) -> bool:
+    def child_check(child: Any) -> bool:
         """
         Function to filter entities based on instance type.
         """
-        if types is not None and not isinstance(child_, types):
+        if types is not None and not isinstance(child, types):
             return False
         return True
 
     names = []
-    for child in entities:
-        if child_check(child):
-            sub_name = getattr(child, key, None)
-            if isinstance(sub_name, str):
-                names.append(sub_name)
+    for entity in entities:
+        if not child_check(entity):
+            continue
+
+        sub_name = getattr(entity, key, None)
+        if isinstance(sub_name, str):
+            names.append(sub_name)
+        elif isinstance(sub_name, Iterable):
+            names.extend([str(n) for n in sub_name if isinstance(n, str)])
 
     return find_unique_name(name, names)
 

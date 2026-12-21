@@ -29,8 +29,9 @@ from uuid import UUID
 
 import numpy as np
 
-from ..shared import EntityType, utils
-from . import DataTypeEnum, PrimitiveTypeEnum
+from ..shared import DataTypeEnum, utils
+from ..shared.entity_type import EntityType
+from . import PrimitiveTypeEnum
 from .color_map import ColorMap
 from .reference_value_map import BOOLEAN_VALUE_MAP, ReferenceValueMap
 
@@ -249,12 +250,12 @@ class DataType(EntityType):
 
     @filter_max.setter
     def filter_max(self, value: float | None):
-        if not isinstance(value, float | int | None):
+        if not isinstance(value, float | int | np.number | None):
             raise TypeError(
                 f"Attribute 'filter_max' must be a float, not {type(value)}"
             )
 
-        filter_min: None | float = getattr(self, "_filter_min", None)
+        filter_min: float | None = getattr(self, "_filter_min", None)
         if filter_min and value and value < filter_min:
             raise ValueError(
                 "Attribute 'filter_max' must be greater than or equal to 'filter_min'."
@@ -274,12 +275,12 @@ class DataType(EntityType):
 
     @filter_min.setter
     def filter_min(self, value: float | None):
-        if not isinstance(value, float | int | None):
+        if not isinstance(value, float | int | np.number | None):
             raise TypeError(
                 f"Attribute 'filter_min' must be a float, not {type(value)}"
             )
 
-        filter_max: None | float = getattr(self, "_filter_max", None)
+        filter_max: float | None = getattr(self, "_filter_max", None)
         if filter_max and value and value > filter_max:
             raise ValueError(
                 "Attribute 'filter_min' must be less than or equal to 'filter_max'."
@@ -597,14 +598,10 @@ class ReferenceDataType(DataType):
     def validate_value_map(
         self,
         value_map: dict[int, str] | np.ndarray | tuple | ReferenceValueMap,
-    ) -> ReferenceValueMap | None:
+    ) -> ReferenceValueMap:
         """
         Validate the attribute of ReferencedDataType
         """
-
-        if value_map is None:
-            return None
-
         if isinstance(value_map, dict | np.ndarray | tuple):
             value_map = ReferenceValueMap(value_map, main=True)
 
@@ -619,7 +616,7 @@ class ReferenceDataType(DataType):
         return value_map
 
     @property
-    def value_map(self) -> ReferenceValueMap | None:
+    def value_map(self) -> ReferenceValueMap:
         r"""
         Reference value map for to map index with description.
 
@@ -652,7 +649,7 @@ class ReferencedValueMapType(ReferenceDataType):
     Data container for referenced value map.
     """
 
-    _TYPE_UID = UUID(fields=(0x2D5D6C1E, 0x4D8C, 0x4F3A, 0x9B, 0x3F, 0x2E5A0D8E1C1F))
+    _TYPE_UID = UUID("2d5d6c1e-4d8c-4f3a-9b3f-2e5a0d8e1c1f")
 
     def __init__(
         self,
@@ -668,10 +665,10 @@ class ReferencedValueMapType(ReferenceDataType):
         """
         if 0 not in value_map.map["Key"]:
             value_map.map.resize(len(value_map) + 1, refcheck=False)
-            value_map.map[-1] = (0, b"Unknown")
+            value_map.map[-1] = (0, "Unknown")
 
         if dict(value_map.map)[0] not in ["Unknown", b"Unknown"]:
-            raise ValueError("Value for key 0 must be b'Unknown'")
+            raise ValueError("Value for key 0 must be 'Unknown'")
 
 
 class ReferencedBooleanType(ReferenceDataType):
@@ -695,7 +692,7 @@ class ReferencedBooleanType(ReferenceDataType):
         Validate the keys of the value map.
         """
         if not np.all(value_map.map == BOOLEAN_VALUE_MAP):
-            raise ValueError("Boolean value map must be (0: 'False', 1: 'True'")
+            raise ValueError("Boolean value map must be {0: 'False', 1: 'True'}")
 
 
 class GeometricDynamicDataType(DataType, ABC):
@@ -710,7 +707,7 @@ class GeometricDynamicDataType(DataType, ABC):
         }
     )
     _TYPE_UID: UUID | None
-    _DYNAMIC_IMPLEMENTATION_ID: UUID
+    _dynamic_implementation_id: UUID
 
     def __init__(
         self,
@@ -735,15 +732,15 @@ class GeometricDynamicDataType(DataType, ABC):
         """
         The dynamic implementation id.
         """
-        return self._DYNAMIC_IMPLEMENTATION_ID
+        return self._dynamic_implementation_id
 
 
-class GeometricDataValueMapType(ReferenceDataType, GeometricDynamicDataType):
+class GeometricDataValueMapType(GeometricDynamicDataType):
     """
     Data container for value map
     """
 
-    _DYNAMIC_IMPLEMENTATION_ID = UUID("{4b6ecb37-0623-4ea0-95f1-4873008890a8}")
+    _dynamic_implementation_id = UUID("{4b6ecb37-0623-4ea0-95f1-4873008890a8}")
     _TYPE_UID = None
 
     def __init__(
@@ -766,6 +763,7 @@ class GeometricDataValueMapType(ReferenceDataType, GeometricDynamicDataType):
             **kwargs,
         )
         self._parent = parent
+        self._value_map = self.validate_value_map(value_map)
 
     def set_parent_reference(self, data: GeometricDataConstants, new_name: str):
         """
@@ -798,7 +796,7 @@ class GeometricDataValueMapType(ReferenceDataType, GeometricDynamicDataType):
             if (
                 hasattr(child, "entity_type")
                 and isinstance(child.entity_type, ReferencedValueMapType)
-                and child.entity_type.name == ref_data_name
+                and ref_data_name in [child.name, child.entity_type.name]
             ):
                 ref_data.append(child)
 
@@ -869,12 +867,8 @@ class GeometricDataValueMapType(ReferenceDataType, GeometricDynamicDataType):
             ):
                 raise ValueError("Referenced data has no data maps.")
 
-            value_map = None
-            for count, data in enumerate(self.referenced_data.data_maps.values()):
-                if data.entity_type.uid == self.uid:
-                    value_map = self.workspace.fetch_array_attribute(
-                        self.referenced_data.entity_type, f"Value map {count + 1}"
-                    )
+            value_maps = self.workspace.fetch_data_maps(self.referenced_data)
+            value_map = value_maps.get(self.name.rsplit(":")[1].lstrip())
 
             if value_map is not None:
                 self._value_map = self.validate_value_map(
@@ -896,8 +890,8 @@ class GeometricDataXType(GeometricDynamicDataType):
     Data container for X values
     """
 
-    _DYNAMIC_IMPLEMENTATION_ID = UUID("{2dbf303e-05d6-44ba-9692-39474e88d516}")
-    _TYPE_UID = UUID(fields=(0xE9E6B408, 0x4109, 0x4E42, 0xB6, 0xA8, 0x685C37A802EE))
+    _dynamic_implementation_id = UUID("{2dbf303e-05d6-44ba-9692-39474e88d516}")
+    _TYPE_UID = UUID("e9e6b408-4109-4e42-b6a8-685c37a802ee")
 
 
 class GeometricDataYType(GeometricDynamicDataType):
@@ -905,8 +899,8 @@ class GeometricDataYType(GeometricDynamicDataType):
     Data container for Y values
     """
 
-    _DYNAMIC_IMPLEMENTATION_ID = UUID("{d56406dc-5eeb-418d-add4-a1282a6ef668}")
-    _TYPE_UID = UUID(fields=(0xF55B07BD, 0xD8A0, 0x4DFF, 0xBA, 0xE5, 0xC975D490D71C))
+    _dynamic_implementation_id = UUID("{d56406dc-5eeb-418d-add4-a1282a6ef668}")
+    _TYPE_UID = UUID("f55b07bd-d8a0-4dff-bae5-c975d490d71c")
 
 
 class GeometricDataZType(GeometricDynamicDataType):
@@ -914,11 +908,11 @@ class GeometricDataZType(GeometricDynamicDataType):
     Data container for Z values
     """
 
-    _DYNAMIC_IMPLEMENTATION_ID = UUID("{9dacdc3b-6878-408d-93ae-e9a95e640f0c}")
-    _TYPE_UID = UUID(fields=(0xDBAFB885, 0x1531, 0x410C, 0xB1, 0x8E, 0x6AC9A40B4466))
+    _dynamic_implementation_id = UUID("{9dacdc3b-6878-408d-93ae-e9a95e640f0c}")
+    _TYPE_UID = UUID("dbafb885-1531-410c-b18e-6ac9a40b4466")
 
 
 DYNAMIC_CLASS_IDS = {
-    cls._DYNAMIC_IMPLEMENTATION_ID: cls  # pylint: disable=protected-access
+    cls._dynamic_implementation_id: cls  # pylint: disable=protected-access
     for cls in GeometricDynamicDataType.__subclasses__()
 }
