@@ -31,7 +31,6 @@ authors = [
 maintainers = [
     { name = "Benjamin Kary", email = "benjamink@mirageoscience.com" },
     { name = "Dominique Fournier", email = "dominiquef@mirageoscience.com" },
-    { name = "Matthieu Cedou", email = "matthieuc@mirageoscience.com" }
 ]
 dependencies = [
     "defusedxml>=0.7.1,==0.7.*",
